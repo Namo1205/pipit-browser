@@ -9,7 +9,7 @@ A small web browser for Ubuntu that gives memory back. It puts unused tabs to sl
 For Ubuntu 24.04 or newer:
 
     cd /tmp
-    wget -O pipit-browser.deb https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb
+    wget -T 10 -O pipit-browser.deb https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb
     sudo apt install ./pipit-browser.deb
 
 Run the same commands again to update. To remove it: `sudo apt remove pipit-browser`
