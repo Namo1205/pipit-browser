@@ -80,6 +80,9 @@ class History:
         self._items = [item for item in self._items if item["url"] != url]
         self.dirty = True
 
+    def urls(self):
+        return {item["url"] for item in self._items}
+
     def clear(self):
         self._items = []
         self.dirty = True

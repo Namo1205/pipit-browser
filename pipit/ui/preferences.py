@@ -1,23 +1,25 @@
 """Settings window."""
 
+import os
+
 from gi.repository import Gio, GLib, Gtk
 
-from .. import APP_ID
-from ..core.settings import SEARCH_ENGINES
-from .widgets import label
+from .. import APP_ID, __version__
+from ..core.settings import CUSTOM, SEARCH_ENGINES
+from ..web.downloads import folder
+from .widgets import box, close_on_escape, label
 
 
 class Preferences(Gtk.Window):
-    def __init__(self, parent, settings, on_clear, on_update_list, on_change):
-        """`on_change(key)` runs after a setting has changed."""
-        super().__init__(title="Settings", transient_for=parent, modal=True, resizable=False,
-                         destroy_with_parent=True)
-        self._settings, self._on_change = settings, on_change
-        self._grid = Gtk.Grid(row_spacing=14, column_spacing=24, margin_top=12,
-                              margin_bottom=24, margin_start=24, margin_end=24)
+    def __init__(self, parent, settings, on_clear, app):
+        super().__init__(title="Settings", transient_for=parent, modal=True,
+                         default_width=760, default_height=520, destroy_with_parent=True)
+        self._settings, self._on_change = settings, app.setting_changed
+        self._stack = Gtk.Stack(hexpand=True, vhomogeneous=False)
         self._rows = 0
 
         self._heading("Look")
+        look = self._grid
         theme = Gtk.DropDown.new_from_strings(["Light", "Dark"])
         theme.set_selected(int(settings["dark_theme"]))
         theme.connect("notify::selected", lambda d, _p: self._set(
@@ -26,17 +28,28 @@ class Preferences(Gtk.Window):
         self._switch("Tabs at the side", "vertical_tabs", "Easier to read with many tabs.")
         self._switch("Bookmarks bar", "bookmarks_bar", "Shown once you have a bookmark.")
 
+        self._number("Page size (%)", "default_zoom", 50, 300, "For new tabs. Ctrl++ and "
+                     "Ctrl+- change one tab.", 10)
+
         self._heading("Search and start")
-        engines = list(SEARCH_ENGINES)
+        engines = [*SEARCH_ENGINES, CUSTOM]
         engine = Gtk.DropDown.new_from_strings(engines)
         engine.set_selected(engines.index(settings["search_engine"]))
         engine.connect("notify::selected", lambda d, _p: self._set(
             "search_engine", engines[d.get_selected()]))
         self._add("Search engine", engine)
+        self._text(f"Address for \"{CUSTOM}\"", "custom_search",
+                   "https://example.org/?q=%s", "With %s where the search words go.")
         self._switch("Reopen tabs from last time", "restore_tabs",
                      "They stay asleep until you select them.")
         self._result(_make_default, "Make default",
                      "Links from other apps then open in Pipit.", "Default browser")
+
+        self._heading("Downloads and typing")
+        self._folder_row()
+        self._switch("Ask where to save each file", "ask_download")
+        self._switch("Check spelling", "spell_check",
+                     "Underlines mistakes in the language of your system. Needs a restart.")
 
         self._heading("Memory")
         self._switch("Put background tabs to sleep", "suspend_enabled",
@@ -48,8 +61,9 @@ class Preferences(Gtk.Window):
                      "Turn off if video or scrolling is slow. Needs a restart.")
 
         self._heading("Privacy")
-        self._switch("Stay signed in after closing", "stay_signed_in",
-                     "Off is safer: logins are kept in memory only. Needs a restart.")
+        self._switch("Stay signed in everywhere", "stay_signed_in",
+                     "Off is safer: logins end when Pipit closes, except on sites you choose "
+                     "with the shield beside the address. Needs a restart.")
         self._switch("Offer to save passwords", "offer_passwords",
                      "Pipit asks each time. Saved ones are under Passwords in the menu.")
         self._result(on_clear, "Clear data",
@@ -60,23 +74,57 @@ class Preferences(Gtk.Window):
         self._switch("Block ads and trackers", "block_ads", "Applies from the next page load.")
         self._switch("Update ad filters weekly", "update_filters",
                      "Contacts easylist.to when Pipit starts.")
-        self._result(on_update_list, "Update now", "EasyList, EasyPrivacy and your extra list.",
+        self._result(app.update_filters, "Update now", "EasyList, EasyPrivacy and your extra list.",
                      "Ad filters")
-        url = Gtk.Entry(text=settings["blocklist_url"], width_chars=26,
-                        placeholder_text="https://…")
-        url.connect("changed", lambda e: self._set("blocklist_url", e.get_text().strip()))
-        self._add("Extra ad filter list", url, "Optional. For advanced users.")
-        self.set_child(Gtk.ScrolledWindow(
-            child=self._grid, hscrollbar_policy=Gtk.PolicyType.NEVER,
-            propagate_natural_height=True, propagate_natural_width=True,
-            max_content_height=600))
+        self._text("Extra ad filter list", "blocklist_url", "https://…",
+                   "Optional. For advanced users.")
+
+        self._heading("Updates")
+        self._add("Version", label(__version__))
+        self._switch("Check for a new version daily", "check_updates",
+                     "Asks github.com for a small file. Pipit's maker sees only how many people "
+                     "did that, not who. GitHub sees your network address, as with any visit.")
+        self._result(app.updates.check_now, "Check now", "", "New version")
+
+        if app.profiles.all()[1:]:
+            look.attach(label(
+                "Theme, graphics, ad filters and updates are the same for all profiles.",
+                "muted", wrap=True, max_width_chars=50, margin_top=8), 0, 99, 2, 1)
+        side = Gtk.StackSidebar(stack=self._stack, width_request=190)
+        self.set_child(box(children=(side, self._stack)))
+        close_on_escape(self)
 
     def _heading(self, text):
-        self._grid.attach(label(text, "section", margin_top=12), 0, self._rows, 2, 1)
-        self._rows += 1
+        self._grid = Gtk.Grid(row_spacing=16, column_spacing=24, margin_top=24, margin_bottom=24,
+                              margin_start=28, margin_end=28)
+        self._stack.add_titled(Gtk.ScrolledWindow(
+            child=self._grid, hscrollbar_policy=Gtk.PolicyType.NEVER), text, text)
+        self._rows = 0
 
-    def _number(self, title, key, low, high, detail=""):
-        spin = Gtk.SpinButton.new_with_range(low, high, 1)
+    def _text(self, title, key, example, detail):
+        entry = Gtk.Entry(text=self._settings[key], width_chars=26, placeholder_text=example)
+        entry.connect("changed", lambda e: self._set(key, e.get_text().strip()))
+        self._add(title, entry, detail)
+
+    def _folder_row(self):
+        button = Gtk.Button(label=os.path.basename(folder(self._settings)),
+                            tooltip_text=folder(self._settings))
+
+        def chosen(dialog, result):
+            try:
+                path = dialog.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return  # Cancelled.
+            self._set("downloads_folder", path or "")
+            button.set_label(os.path.basename(folder(self._settings)))
+            button.set_tooltip_text(folder(self._settings))
+
+        button.connect("clicked", lambda _b: Gtk.FileDialog(
+            title="Folder for downloads").select_folder(self, None, chosen))
+        self._add("Save files in", button)
+
+    def _number(self, title, key, low, high, detail="", step=1):
+        spin = Gtk.SpinButton.new_with_range(low, high, step)
         spin.set_value(self._settings[key])
         spin.connect("value-changed", lambda s: self._set(key, s.get_value_as_int()))
         self._add(title, spin, detail)

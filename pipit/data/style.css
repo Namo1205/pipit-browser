@@ -42,12 +42,12 @@ headerbar button { border-radius: 8px; }
 .address-bar { background: @pipit_bg; border: 1px solid @pipit_border; border-radius: 10px;
                padding: 0 3px; }
 .address-bar:focus-within { background: @pipit_surface; border-color: @pipit_accent; }
-.address-bar entry { background: none; border: none; box-shadow: none; outline: none;
+.address-bar > entry { background: none; border: none; box-shadow: none; outline: none;
                      min-height: 32px; margin: 0; padding: 0 6px; }
-.address-bar button { min-height: 24px; min-width: 24px; padding: 0 6px; margin: 3px 0;
+.address-bar > button, .address-bar > menubutton > button { min-height: 24px; min-width: 24px; padding: 0 6px; margin: 3px 0;
                       border-radius: 7px; }
-.address-bar entry progress { background: none; border: none; }
-.address-bar entry progress > trough > progress { background: @pipit_accent; border: none;
+.address-bar > entry progress { background: none; border: none; }
+.address-bar > entry progress > trough > progress { background: @pipit_accent; border: none;
                                                   min-height: 2px; }
 .not-secure { color: @pipit_danger; font-weight: bold; }
 .page-mode { color: @pipit_accent; font-weight: bold; margin: 0 4px; }
@@ -55,8 +55,19 @@ headerbar button { border-radius: 8px; }
            font-weight: bold; }
 
 .bookmarks-bar { background: @pipit_surface; border-bottom: 1px solid @pipit_border;
-                 padding: 3px 8px; }
+                 padding: 3px 6px; }
 .bookmarks-bar button { min-height: 24px; padding: 0 8px; font-weight: normal; }
+.avatar { min-width: 26px; min-height: 26px; border-radius: 13px; color: #ffffff;
+          font-weight: bold; font-size: 13px; }
+.avatar.large { min-width: 38px; min-height: 38px; border-radius: 19px; font-size: 18px; }
+.menu-row { min-height: 32px; padding: 0 8px; font-weight: normal; }
+.colour { min-width: 34px; min-height: 34px; padding: 0; border-radius: 19px;
+          border: 2px solid transparent; }
+.colour:checked { border-color: @pipit_text; background: none; }
+stacksidebar row { min-height: 34px; }
+stacksidebar, stacksidebar list { background: @pipit_surface; }
+stacksidebar { border-right: 1px solid @pipit_border; padding: 12px 8px; }
+.update-bar { background: @pipit_soft; color: @pipit_text; padding: 8px 12px; }
 
 notebook > header { background: @pipit_bg; border: none; padding: 4px 6px 0 6px; }
 notebook > header.left { padding: 6px 0 6px 6px; border-right: 1px solid @pipit_border; }
@@ -89,6 +100,7 @@ button.suggested-action:hover { background: shade(@pipit_accent, 1.12); }
 .tile:hover { background: @pipit_soft; }
 .tile-letter { min-width: 48px; min-height: 48px; border-radius: 14px; font-size: 22px;
                font-weight: bold; color: #ffffff; }
+.tile-icon { min-width: 48px; min-height: 48px; border-radius: 14px; background: @pipit_bg; }
 .tint-0 { background: #1f6f8b; } .tint-1 { background: #8a4b2a; } .tint-2 { background: #55407a; }
 .tint-3 { background: #2f6b3c; } .tint-4 { background: #9b2f55; } .tint-5 { background: #45576b; }
 .card { background: @pipit_bg; border-radius: 12px; padding: 16px; }

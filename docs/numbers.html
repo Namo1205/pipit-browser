@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Pipit in numbers</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root { --bg: #ffffff; --soft: #edf1f4; --text: #1d2733; --muted: #55616e; --line: #d3dbe1;
+        --accent: #1f6f8b; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1b2024; --soft: #262c33; --text: #e8edf1; --muted: #a9b4be; --line: #3a434c;
+          --accent: #6cbad6; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 17px/1.6 Ubuntu, "Noto Sans", system-ui, sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 24px 24px 64px; }
+a { color: var(--accent); }
+h1 { font-size: 38px; line-height: 1.15; letter-spacing: -.02em; margin: 28px 0 8px; }
+h2 { font-size: 22px; margin: 44px 0 4px; }
+p { max-width: 65ch; margin: 0 0 12px; }
+.muted { color: var(--muted); font-size: 15px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px;
+         margin: 24px 0 0; padding: 0; }
+.tile { background: var(--soft); border-radius: 14px; padding: 18px 20px; }
+.tile dt { color: var(--muted); font-size: 15px; }
+.tile dd { margin: 0; font-size: 36px; font-weight: 600; line-height: 1.25; }
+#chart { position: relative; margin-top: 12px; }
+svg { display: block; width: 100%; height: 240px; overflow: visible; }
+svg text { fill: var(--muted); font-size: 13px; }
+.grid { stroke: var(--line); stroke-width: 1; }
+.bar { fill: var(--accent); }
+.hit { fill: transparent; }
+.hit:hover + .bar, .hit:focus + .bar { opacity: .7; }
+.hit:focus { outline: none; stroke: var(--accent); }
+#tip { position: absolute; top: 0; pointer-events: none; background: var(--text); color: var(--bg);
+       border-radius: 8px; padding: 6px 12px; font-size: 14px; white-space: nowrap; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 15px; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+details { margin-top: 20px; }
+summary { cursor: pointer; color: var(--accent); }
+.scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+  <a href="./">Pipit</a>
+  <h1>Pipit in numbers</h1>
+  <p class="muted" id="when">Loading…</p>
+  <dl class="tiles">
+    <div class="tile"><dt>Installer downloads</dt><dd id="downloads">–</dd></div>
+    <div class="tile"><dt>People on the last full day</dt><dd id="today">–</dd></div>
+    <div class="tile"><dt>People this month</dt><dd id="month">–</dd></div>
+    <div class="tile"><dt>New this month</dt><dd id="new">–</dd></div>
+  </dl>
+  <section id="days" hidden>
+    <h2>People per day</h2>
+    <p class="muted">Computers on which Pipit was opened and looked for an update, last 30 days.</p>
+    <div id="chart"><svg role="img" aria-label="People per day, also in the table below"></svg>
+      <div id="tip" hidden></div></div>
+    <details><summary>Show as a table</summary>
+      <div class="scroll"><table><thead><tr><th>Day</th><th>People</th><th>New</th>
+        <th>Installer downloads</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+  </section>
+  <h2>How this is counted</h2>
+  <p>Once a day, Pipit asks GitHub for a small file to see if there is a newer version. GitHub counts how often a file is downloaded, and this page shows the difference from day to day. There are three copies of the file: one for the first time ever, one for the first time in a month, and one for other days.</p>
+  <p>Nothing about a person or computer is sent or stored by Pipit's maker. GitHub sees a network address, as with any download. The check can be turned off in Settings.</p>
+  <p class="muted">So these are estimates. Someone with two computers counts twice, and anyone who turned the check off or never installed 1.6.0 or later is missing. Installer downloads include updates, repeat downloads and robots. Days end at midnight UTC.</p>
+</main>
+<script>
+const NUMBERS = 'https://raw.githubusercontent.com/Namo1205/pipit-browser/numbers/numbers.json';
+const RELEASES = 'https://api.github.com/repos/Namo1205/pipit-browser/releases?per_page=100';
+const DAY = 86400000;
+const $ = id => document.getElementById(id);
+const number = n => n.toLocaleString('en');
+const nice = date => new Date(date + 'T00:00Z').toLocaleDateString('en',
+  { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/* Totals so far -> what was added on each day. */
+function perDay(rows) {
+  let last = { installer: 0, new: 0, month: 0, day: 0 };
+  return rows.map(row => {
+    const more = key => Math.max(0, row[key] - last[key]);
+    const day = { date: row.date, fresh: more('new'), monthly: more('new') + more('month'),
+                  people: more('new') + more('month') + more('day'), installer: more('installer') };
+    last = row;
+    return day;
+  });
+}
+
+function draw(days) {
+  const svg = $('chart').querySelector('svg'), width = svg.clientWidth, height = 240;
+  const left = 40, bottom = 26, top = 8, most = Math.max(...days.map(d => d.people), 1);
+  const step = [1, 2, 5].flatMap(n => [n, n * 10, n * 100, n * 1e3, n * 1e4, n * 1e5])
+    .sort((a, b) => a - b).find(n => most / n <= 4) || most;
+  const ceiling = Math.ceil(most / step) * step;
+  const y = value => top + (height - top - bottom) * (1 - value / ceiling);
+  const end = Date.parse(days.at(-1).date), slot = (width - left) / 30;
+  const bar = Math.min(24, slot - 2);
+  let out = '';
+  for (let value = 0; value <= ceiling; value += step)
+    out += `<line class="grid" x1="${left}" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>` +
+           `<text x="${left - 8}" y="${y(value) + 4}" text-anchor="end">${number(value)}</text>`;
+  days.forEach((day, index) => {
+    const x = left + slot * (29 - Math.round((end - Date.parse(day.date)) / DAY));
+    const center = x + slot / 2, tall = y(0) - y(day.people), round = Math.min(4, tall);
+    out += `<rect class="hit" tabindex="0" data-index="${index}" x="${x}" y="${top}"` +
+           ` width="${slot}" height="${height - top - bottom}"` +
+           ` aria-label="${nice(day.date)}: ${number(day.people)}"/>`;
+    if (tall)
+      out += `<path class="bar" pointer-events="none" d="M${center - bar / 2} ${y(0)}v${round - tall}` +
+             `q0 ${-round} ${round} ${-round}h${bar - 2 * round}q${round} 0 ${round} ${round}V${y(0)}z"/>`;
+    const back = days.length - 1 - index;
+    if (back % 7 === 0 && x > left - 1)
+      out += `<text x="${center}" y="${height - 6}" text-anchor="${back ? 'middle' : 'end'}"` +
+             `${back ? '' : ` dx="${slot / 2}"`}>${nice(day.date)}</text>`;
+  });
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.innerHTML = out;
+  const tip = $('tip');
+  const show = event => {
+    const day = days[event.target.dataset?.index];
+    tip.hidden = !day;
+    if (!day) return;
+    tip.textContent = `${nice(day.date)}: ${number(day.people)} ${day.people === 1 ? 'person' : 'people'}, ${number(day.fresh)} new`;
+    const at = +event.target.getAttribute('x') + slot / 2 - tip.offsetWidth / 2;
+    tip.style.left = Math.max(0, Math.min(at, width - tip.offsetWidth)) + 'px';
+  };
+  svg.onpointermove = svg.onfocus = show;
+  svg.onfocusin = show;
+  svg.onpointerleave = svg.onfocusout = () => tip.hidden = true;
+}
+
+async function load(address) {
+  const reply = await fetch(address, { cache: 'no-cache' });
+  if (!reply.ok) throw new Error(reply.status);
+  return reply.json();
+}
+
+load(RELEASES).then(releases => {
+  $('downloads').textContent = number(releases.flatMap(r => r.assets)
+    .filter(a => a.name === 'pipit-browser.deb').reduce((sum, a) => sum + a.download_count, 0));
+}).catch(() => {});
+
+load(NUMBERS).then(rows => {
+  const days = perDay(rows), last = days.at(-1), month = last.date.slice(0, 7);
+  const sum = key => number(days.filter(d => d.date.startsWith(month)).reduce((s, d) => s + d[key], 0));
+  $('when').textContent = `Counted until ${nice(last.date)}. Downloads are up to date.`;
+  $('today').textContent = number(last.people);
+  $('month').textContent = sum('monthly');
+  $('new').textContent = sum('fresh');
+  $('days').hidden = false;
+  const recent = days.filter(d => Date.parse(last.date) - Date.parse(d.date) < 30 * DAY);
+  $('rows').innerHTML = recent.toReversed().map(d =>
+    `<tr><td>${nice(d.date)}</td><td>${number(d.people)}</td><td>${number(d.fresh)}</td>` +
+    `<td>${number(d.installer)}</td></tr>`).join('');
+  draw(recent);
+  addEventListener('resize', () => draw(recent));
+}).catch(() => {
+  $('when').textContent = 'The number of people appears here one day after version 1.6.0 is published.';
+});
+</script>
+</body>
+</html>

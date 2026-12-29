@@ -1,0 +1,30 @@
+# Notes the download counts once a day, on the branch "numbers".
+name: Count downloads and users
+on:
+  schedule:
+    - cron: "10 0 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: count
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add the numbers of the day
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch origin numbers; then
+            git worktree add -B numbers ../numbers FETCH_HEAD
+          else
+            git worktree add --orphan -b numbers ../numbers
+          fi
+          python3 tools/count_users.py ../numbers/numbers.json
+          cd ../numbers
+          git add numbers.json
+          git diff --cached --quiet || git commit -m "Numbers of the day"
+          git push origin numbers

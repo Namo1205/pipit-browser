@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import paths
+from .address import host_of
 from .history import LIMIT
 
 _CHROMIUM = (
@@ -85,6 +86,28 @@ def read(profile):
             [{"url": u, "title": t or u, "time": when} for u, t, when in history])
 
 
+def icons(profile, urls):
+    """{address: PNG data} for the sites of `urls`, as far as the browser has them."""
+    hosts = {host_of(url) for url in urls}
+    if profile.firefox:
+        file, question = "favicons.sqlite", (
+            "SELECT p.page_url, i.data FROM moz_pages_w_icons p "
+            "JOIN moz_icons_to_pages l ON l.page_id = p.id JOIN moz_icons i ON i.id = l.icon_id "
+            "WHERE wanted(p.page_url) AND i.width BETWEEN 16 AND 256 ORDER BY abs(i.width - 32)")
+    else:
+        file, question = "Favicons", (
+            "SELECT m.page_url, b.image_data FROM icon_mapping m "
+            "JOIN favicon_bitmaps b ON b.icon_id = m.icon_id "
+            "WHERE wanted(m.page_url) AND b.width BETWEEN 16 AND 256 "
+            "ORDER BY abs(b.width - 32)")
+    best = {}
+    rows, = _query(profile.folder / file, (question,), lambda url: host_of(url) in hosts)
+    for url, data in rows:
+        if isinstance(data, bytes):
+            best.setdefault(host_of(url), (url, data))
+    return dict(best.values())
+
+
 def _firefox_bookmarks(rows):
     inside = {}
     for number, parent, kind, guid, title, url in rows:
@@ -124,7 +147,7 @@ def _chromium_bookmarks(file):
     return found
 
 
-def _query(file, questions):
+def _query(file, questions, wanted=None):
     """Ask a private copy, because a running browser locks its own file."""
     if not file.is_file():
         return [[] for _ in questions]
@@ -136,4 +159,6 @@ def _query(file, questions):
         if log.is_file():
             shutil.copyfile(log, copy.with_name(copy.name + "-wal"))
         with closing(sqlite3.connect(copy)) as database:
+            if wanted:
+                database.create_function("wanted", 1, wanted)
             return [database.execute(question).fetchall() for question in questions]

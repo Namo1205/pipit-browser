@@ -16,8 +16,8 @@ def _button(icon, action, tooltip):
 
 
 class Toolbar(Gtk.HeaderBar):
-    def __init__(self, on_navigate, find, private):
-        """`find(text)` returns history and bookmarks that match."""
+    def __init__(self, on_navigate, find, private, profile):
+        """`find(text)` returns history and bookmarks that match. `profile` is a button."""
         super().__init__()
         self._on_navigate = on_navigate
         self._uri = ""
@@ -54,14 +54,16 @@ class Toolbar(Gtk.HeaderBar):
                                         action_name="win.reading", focus_on_click=False,
                                         tooltip_text="Reading view (Ctrl+Alt+R)")
         self.key = KeyButton()
-        self._star = _button("non-starred-symbolic", "win.bookmark", "")
+        self.star = _button("non-starred-symbolic", "win.bookmark", "")
         address_bar = box(hexpand=True, valign=Gtk.Align.CENTER, children=(
-            self._site, self.entry, self._mode, self.key, self._reader, self._star))
+            self._site, self.entry, self._mode, self.key, self._reader, self.star))
         address_bar.add_css_class("address-bar")
         self.set_title_widget(address_bar)
 
         self.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text="Menu (F10)",
                                      menu_model=_menu(), primary=True, has_frame=False))
+        self.profile = profile
+        self.pack_end(profile)
         self.downloads = DownloadsButton()
         self.pack_end(self.downloads)
 
@@ -84,14 +86,14 @@ class Toolbar(Gtk.HeaderBar):
         self._reader.set_visible(bool(domain))
         off = [text for name, text in (("javascript", "JavaScript off"), ("images", "Images off"))
                if tab.uri and not tab.choice(name)]
-        if abs(tab.zoom - 1) > 0.01:
+        if abs(tab.zoom - tab.browser.default_zoom) > 0.01:
             off.append(f"{tab.zoom:.0%}")
         self._mode.set_text(" · ".join(off))
         self._mode.set_visible(bool(off))
-        self._star.set_visible(bool(tab.uri))
-        self._star.set_icon_name("starred-symbolic" if bookmarked else "non-starred-symbolic")
-        self._star.set_tooltip_text(
-            "Remove bookmark (Ctrl+D)" if bookmarked else "Bookmark this page (Ctrl+D)")
+        self.star.set_visible(bool(tab.uri))
+        self.star.set_icon_name("starred-symbolic" if bookmarked else "non-starred-symbolic")
+        self.star.set_tooltip_text(
+            "Edit bookmark (Ctrl+D)" if bookmarked else "Bookmark this page (Ctrl+D)")
 
     def _emphasise(self, domain):
         """Make the site's real owner stand out from the rest of the address."""
@@ -144,19 +146,22 @@ class Toolbar(Gtk.HeaderBar):
 def _menu():
     menu = Gio.Menu()
     for section in (
-            (("New tab", "win.new-tab"), ("New private window", "win.new-private"),
+            (("New tab", "win.new-tab"), ("New window", "win.new-window"),
+             ("New private window", "win.new-private"),
              ("Reopen closed tab", "win.reopen-tab")),
             (("Bookmarks", "win.show-bookmarks"), ("History", "win.show-history"),
              ("Downloads", "win.show-downloads"), ("Passwords", "win.show-passwords")),
             (("Find in page", "win.find"), ("Zoom in", "win.zoom-in"),
-             ("Zoom out", "win.zoom-out"), ("Print or save as PDF", "win.print"),
+             ("Zoom out", "win.zoom-out"), ("Translate this page", "win.translate"),
+             ("Print or save as PDF", "win.print"),
              ("More tools", (
                  ("Take a screenshot", "win.screenshot"), ("Save page", "win.save-page"),
                  ("Open file", "win.open-file"), ("Full screen", "win.fullscreen"),
                  ("Open in another browser", "win.open-elsewhere"),
                  ("Developer tools", "win.inspect")))),
             (("Clear everything", "win.clear-all"),),
-            (("Import from another browser", "win.import-data"), ("Settings", "win.settings"), ("What Pipit can do", "win.help"))):
+            (("Import from another browser", "win.import-data"), ("Settings", "win.settings"),
+             ("What Pipit can do", "win.help"))):
         menu.append_section(None, _part(section))
     return menu
 

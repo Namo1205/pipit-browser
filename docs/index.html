@@ -80,7 +80,7 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
 </header>
 <main id="top">
   <h1>A small browser that gives your memory back</h1>
-  <p class="lead">Pipit is a free web browser for Ubuntu. It uses about 40 MB when you open it, puts tabs you are not using to sleep, and blocks ads from the start.</p>
+  <p class="lead">Pipit is a free web browser for Ubuntu. It uses about 50 MB when you open it, puts tabs you are not using to sleep, and blocks ads from the start.</p>
   <div class="start">
     <a class="button" href="#install">Install Pipit</a>
     <span class="muted">For Ubuntu 24.04 or newer</span>
@@ -113,8 +113,16 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
       <div>
         <h2>Bookmarks in their folders</h2>
         <p>Import from Chrome, Firefox, Brave and others with your folders as you left them. History comes along too, and passwords from an exported file.</p>
+        <p>The bookmarks bar uses the full width of the window. Drag bookmarks to sort them, or right-click to change them.</p>
       </div>
       <img class="shot" src="folders.webp" width="600" height="520" loading="lazy" alt="The bookmarks window, with folders for news, recipes, learning and travel">
+    </div>
+    <div class="pair">
+      <div>
+        <h2>One profile for each of you</h2>
+        <p>Share a computer without sharing a browser, or keep work and home apart. Every profile has its own bookmarks, history, logins, passwords and settings.</p>
+      </div>
+      <img class="shot" src="profiles.webp" width="640" height="420" loading="lazy" alt="The profile menu, with the profiles Robin, Work and Maya">
     </div>
     <div class="grid" style="margin-top:72px">
       <div><h3>Ad and tracker blocking</h3><p>Built in, with EasyList and EasyPrivacy. Turn it off for one site with the shield.</p></div>
@@ -122,7 +130,9 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
       <div><h3>Warns about unsafe pages</h3><p>Uses encrypted connections, and stops forms that would send your data in the open.</p></div>
       <div><h3>Private windows</h3><p>Everything from the window is forgotten when you close it, except files you save.</p></div>
       <div><h3>Strong passwords</h3><p>Creates a new one for you when you sign up somewhere.</p></div>
-      <div><h3>No tracking by us</h3><p>No account, no usage reports and no advertising.</p></div>
+      <div><h3>Signed in only where you want</h3><p>Logins end when you close Pipit, except on the sites you choose.</p></div>
+      <div><h3>Everyday tools</h3><p>Spell check, page translation, screenshots, PDF printing and your own search engine.</p></div>
+      <div><h3>No tracking by us</h3><p>No account and no advertising. Pipit only <a href="numbers.html">looks for an update</a> once a day, which you can turn off.</p></div>
     </div>
   </section>
 
@@ -140,7 +150,7 @@ sudo apt install ./pipit-browser.deb</pre>
         <h3>Then</h3>
         <p>Open Pipit from your apps. To bring your bookmarks along, choose "Import from another browser" in its menu.</p>
         <h3>Update or remove</h3>
-        <p>To update, run the same lines again. To remove it, run <code>sudo apt remove pipit-browser</code>.</p>
+        <p>Pipit tells you about a new version, and one press installs it. Version 1.5.0 needs the lines above once more. To remove it, run <code>sudo apt remove pipit-browser</code>.</p>
         <h3>Other downloads</h3>
         <p><a href="https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb">Installer file</a> or <a href="https://github.com/Namo1205/pipit-browser/releases">all versions and checksums</a></p>
       </div>
@@ -154,7 +164,7 @@ sudo apt install ./pipit-browser.deb</pre>
       <div><h3>Ubuntu only</h3><p>Tested on Ubuntu 24.04. There is no version for Windows, Mac or phones.</p></div>
       <div><h3>What is missing</h3><p>No extensions, no syncing between devices and no passkeys. Netflix and similar services do not play.</p></div>
       <div><h3>Fake sites</h3><p>Pipit asks you to check the address before a first password, but has no list of known fake sites.</p></div>
-      <div><h3>Updates</h3><p>The part that draws pages, WebKitGTK, is updated with Ubuntu. Pipit itself does not update on its own yet.</p></div>
+      <div><h3>Updates</h3><p>The part that draws pages, WebKitGTK, is updated with Ubuntu. Pipit looks for its own updates and asks before installing one.</p></div>
       <div><h3>Your main password</h3><p>Nobody can recover it if you forget it, so keep it somewhere safe.</p></div>
     </div>
     <p style="margin-top:32px">Something broken? <a href="https://github.com/Namo1205/pipit-browser/issues">Report it here</a>. Please leave out passwords and private addresses.</p>

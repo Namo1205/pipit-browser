@@ -4,11 +4,14 @@ Imported only when the first page opens, so an idle browser does not pay
 for WebKit.
 """
 
+import re
 import shutil
 
-from gi.repository import WebKit
+from gi.repository import GLib, WebKit
 
 from ..core import paths
+from .downloads import Downloads
+from .kept_cookies import KeptCookies
 
 WEB_PROCESS_LIMIT_MB = 600
 
@@ -21,11 +24,13 @@ def _delete_saved_logins(data, cache):
 
 
 class Engine:
-    def __init__(self, settings, blocker, private=False):
+    def __init__(self, settings, blocker, data, cache, private=False):
+        """`data` and `cache` are the profile's folders."""
         self.settings = settings
-        data = paths.ensure(paths.data_dir())
-        cache = paths.ensure(paths.cache_dir())
+        paths.ensure(data)
+        paths.ensure(cache)
         self.private = private
+        self._cookies = None
 
         # WebKit drops its caches as a page process nears this size. It is
         # never killed for it: the default kill threshold is off.
@@ -33,6 +38,12 @@ class Engine:
         pressure.set_memory_limit(WEB_PROCESS_LIMIT_MB)
         self.context = WebKit.WebContext(memory_pressure_settings=pressure)
         self.context.set_cache_model(WebKit.CacheModel.DOCUMENT_BROWSER)
+
+        languages = [name for name in GLib.get_language_names()
+                     if re.fullmatch("[a-z]{2,3}_[A-Z]{2}", name)]
+        if settings["spell_check"] and languages:
+            self.context.set_spell_checking_languages(languages)
+            self.context.set_spell_checking_enabled(True)
 
         if settings["stay_signed_in"] and not private:
             self.session = WebKit.NetworkSession.new(str(data / "webkit"), str(cache / "webkit"))
@@ -43,11 +54,30 @@ class Engine:
             self.session = WebKit.NetworkSession.new_ephemeral()
             if not private:
                 _delete_saved_logins(data, cache)
+                self._cookies = KeptCookies(self.session.get_cookie_manager(), settings,
+                                            data / "kept-cookies.json")
         self.session.set_itp_enabled(True)
         self.session.set_persistent_credential_storage_enabled(False)
         self.session.get_website_data_manager().set_favicons_enabled(True)
         self.http_allowed = set()  # Hosts the user opened without encryption.
         self.blocker = blocker
+        self.downloads = Downloads(self.session, settings)
+
+    def when_ready(self, run):
+        """Run once ad filters and kept logins are in place."""
+        if self._cookies:
+            self._cookies.when_ready(lambda: self.blocker.when_ready(run))
+        else:
+            self.blocker.when_ready(run)
+
+    def cookies_wanted_changed(self):
+        """The user changed on which sites to stay signed in."""
+        if self._cookies:
+            self._cookies.changed()
+
+    def save_cookies_now(self):
+        if self._cookies:
+            self._cookies.save_now()
 
     def clear_data(self, done):
         """Delete cookies, cache and site storage, then call `done(ok)`."""

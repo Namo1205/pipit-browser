@@ -4,14 +4,13 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from ..core import bookmark_file
 from ..core.bookmarks import tree
-from .widgets import box, label, short_label
-
-TOP = "Bookmarks bar"
-SEPARATOR = " › "
+from .bookmark_editor import SEPARATOR, TOP, BookmarkEditor
+from .widgets import box, label, short_label, site_icon
 
 
 class BookmarksWindow(Gtk.Window):
     def __init__(self, parent, bookmarks, on_open):
+        """`parent` is the browser window."""
         super().__init__(title="Bookmarks", transient_for=parent, modal=True,
                          default_width=600, default_height=520, destroy_with_parent=True)
         self._parent, self._bookmarks, self._on_open = parent, bookmarks, on_open
@@ -83,16 +82,17 @@ class BookmarksWindow(Gtk.Window):
         detail = item["url"]
         if with_folder and item["folder"]:
             detail = SEPARATOR.join(item["folder"]) + "  ·  " + detail
-        move = Gtk.MenuButton(icon_name="folder-new-symbolic", has_frame=False,
-                              valign=Gtk.Align.CENTER, tooltip_text="Move to a folder")
-        move.set_create_popup_func(lambda button: button.set_popover(self._move_panel(item)))
+        edit = Gtk.Button(icon_name="document-edit-symbolic", has_frame=False,
+                          valign=Gtk.Align.CENTER, tooltip_text="Edit or move to a folder")
+        edit.connect("clicked", lambda _b: BookmarkEditor(self, item).show_at(edit))
         remove = Gtk.Button(icon_name="edit-delete-symbolic", has_frame=False,
                             valign=Gtk.Align.CENTER, tooltip_text="Remove")
         remove.connect("clicked", lambda _b: (
             self._bookmarks.remove(item["url"], item["folder"]), self._fill()))
         row = Gtk.ListBoxRow(child=box(spacing=8, children=(
+            site_icon(self._parent.icons.path(item["url"])),
             box(True, 0, (short_label(item["title"], 60), short_label(detail, 70, "muted")),
-                hexpand=True), move, remove)))
+                hexpand=True), edit, remove)))
 
         def activate():
             self._on_open(item["url"])
@@ -101,30 +101,17 @@ class BookmarksWindow(Gtk.Window):
         row.activate_entry = activate
         return row
 
-    def _move_panel(self, item):
-        popover = Gtk.Popover()
+    # What the editor asks of its window
 
-        def move(folder):
-            popover.popdown()
-            self._bookmarks.move(item, folder)
-            GLib.idle_add(lambda: self._fill() and False)  # The panel's row goes away.
+    @property
+    def bookmarks(self):
+        return self._bookmarks
 
-        choices = box(True, 0)
-        for folder in [[], *self._bookmarks.folders()]:
-            if folder != item["folder"]:
-                button = Gtk.Button(has_frame=False, child=short_label(
-                    SEPARATOR.join(folder) or TOP, 40))
-                button.connect("clicked", lambda _b, to=folder: move(to))
-                choices.append(button)
-        new = Gtk.Entry(placeholder_text="New folder name")
-        new.connect("activate", lambda entry: entry.get_text().strip()
-                    and move([*self._folder, entry.get_text().strip()]))
-        popover.set_child(box(True, 8, (
-            label("Move to", "section"),
-            Gtk.ScrolledWindow(child=choices, propagate_natural_height=True,
-                               propagate_natural_width=True, max_content_height=260,
-                               hscrollbar_policy=Gtk.PolicyType.NEVER), new)))
-        return popover
+    def bookmarks_changed(self):
+        self._fill()
+
+    def toast(self, text):
+        self._note.set_text(text)
 
     # Files
 

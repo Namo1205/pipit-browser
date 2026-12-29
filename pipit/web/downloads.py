@@ -2,14 +2,18 @@
 
 import os
 
-from gi.repository import GLib, GObject
+from gi.repository import Gio, GLib, GObject, Gtk
 
 from ..core import filenames
 
 ACTIVE, DONE, FAILED, CANCELLED = "active", "done", "failed", "cancelled"
 
 
-def folder():
+def folder(settings=None):
+    """The folder chosen in Settings if it still exists, or Ubuntu's own."""
+    chosen = settings["downloads_folder"] if settings else ""
+    if chosen and os.path.isdir(chosen):
+        return chosen
     return (GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
             or os.path.join(GLib.get_home_dir(), "Downloads"))
 
@@ -19,8 +23,9 @@ class Item(GObject.Object):
 
     __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
 
-    def __init__(self, download, taken):
+    def __init__(self, download, taken, settings):
         super().__init__()
+        self._settings = settings
         self.state = ACTIVE
         self.error = ""
         self.path = ""
@@ -47,17 +52,44 @@ class Item(GObject.Object):
             self._end(CANCELLED).cancel()
 
     def _on_destination(self, download, suggested):
+        place = folder(self._settings)
         try:
-            os.makedirs(folder(), exist_ok=True)
-            self.path = filenames.unique(folder(), suggested, self._taken())
-            if not os.access(folder(), os.W_OK):
-                raise PermissionError(f"No permission to write to {folder()}")
+            os.makedirs(place, exist_ok=True)
+            path = filenames.unique(place, suggested, self._taken())
+            if not os.access(place, os.W_OK):
+                raise PermissionError(f"No permission to write to {place}")
         except OSError as error:
             self._end(FAILED, error.strerror or str(error)).cancel()
             return True
-        download.set_destination(self.path)
-        self.emit("changed")
+        if self._settings["ask_download"]:
+            self._ask(path)
+        else:
+            self._save_as(path)
         return True
+
+    def _save_as(self, path):
+        self.path = path
+        self._download.set_destination(path)
+        self.emit("changed")
+
+    def _ask(self, path):
+        """The download waits until a place is chosen."""
+        def chosen(dialog, result):
+            try:
+                path = dialog.save_finish(result).get_path()
+            except GLib.Error:
+                path = None  # Cancelled.
+            if self.state != ACTIVE:
+                return
+            if path:
+                self._download.set_allow_overwrite(True)  # The dialog has asked.
+                self._save_as(path)
+            else:
+                self.cancel()
+
+        window = self.view.get_root() if self.view else None
+        Gtk.FileDialog(title="Save file", initial_file=Gio.File.new_for_path(path)).save(
+            window if isinstance(window, Gtk.Window) else None, None, chosen)
 
     def _on_progress(self, *_):
         percent = int(self.progress * 100)
@@ -84,8 +116,9 @@ class Item(GObject.Object):
 class Downloads(GObject.Object):
     __gsignals__ = {"added": (GObject.SignalFlags.RUN_FIRST, None, (object,))}
 
-    def __init__(self, session):
+    def __init__(self, session, settings):
         super().__init__()
+        self._settings = settings
         self.items = []
         session.connect("download-started", self._on_started)
 
@@ -93,7 +126,7 @@ class Downloads(GObject.Object):
         return [item for item in self.items if item.state == ACTIVE]
 
     def _on_started(self, _session, download):
-        item = Item(download, lambda: {i.path for i in self.active()})
+        item = Item(download, lambda: {i.path for i in self.active()}, self._settings)
         self.items.append(item)
         self.emit("added", item)
 

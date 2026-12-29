@@ -5,6 +5,7 @@ the outside in. An empty list means the bookmarks bar itself.
 """
 
 from . import paths, storage
+from .address import host_of
 
 
 def _folder(value):
@@ -54,14 +55,18 @@ class Bookmarks:
     def _save(self):
         storage.save(self.path, self._items)
 
-    def toggle(self, url, title):
-        """Add a page to the bar, or remove it everywhere. True if now bookmarked."""
-        if url in self:
-            self.remove(url)
-            return False
+    def has_host(self, host):
+        return any(host_of(item["url"]) == host for item in self._items)
+
+    def find(self, url):
+        """The first bookmark for this address, or None."""
+        return next((item for item in self._items if item["url"] == url), None)
+
+    def add(self, url, title):
+        """Add a page to the bar and return the bookmark."""
         self._items.append({"url": url, "title": title or url, "folder": []})
         self._save()
-        return True
+        return self._items[-1]
 
     def add_all(self, items):
         """Add those not yet present. Returns (added, moved).
@@ -94,11 +99,25 @@ class Bookmarks:
         self._save()
         return added, moved
 
-    def move(self, item, folder):
-        """`item` is one of those returned by `all`."""
-        if item in self._items:
-            self._items[self._items.index(item)] = {**item, "folder": _folder(folder)}
-            self._save()
+    def change(self, item, **new):
+        """Set url, title or folder. `item` is one of those returned by `all`."""
+        if item not in self._items:
+            return item
+        changed = {**item, **new}
+        changed["folder"] = _folder(changed["folder"])
+        self._items[self._items.index(item)] = changed
+        self._save()
+        return changed
+
+    def place(self, item, before):
+        """Put a bookmark in front of an entry of the same folder's `tree`; None means last."""
+        first = before[1][0] if isinstance(before, tuple) else before
+        if item not in self._items or item == first:
+            return
+        self._items.remove(item)
+        spot = self._items.index(first) if first in self._items else len(self._items)
+        self._items.insert(spot, item)
+        self._save()
 
     def remove(self, url, folder=None):
         """From one folder, or everywhere."""

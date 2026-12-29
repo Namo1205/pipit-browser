@@ -1,5 +1,6 @@
 #!/bin/bash
 # Build dist/pipit-browser_VERSION_all.deb. Needs only dpkg-deb.
+# dist/release-VERSION then holds every file that a GitHub release must have.
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/.."
@@ -80,3 +81,14 @@ SCRIPT
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 mkdir -p dist
 dpkg-deb --root-owner-group --build "$root" "dist/pipit-browser_${version}_all.deb"
+
+release=dist/release-$version
+rm -rf "$release"
+mkdir "$release"
+cp "dist/pipit-browser_${version}_all.deb" "$release/pipit-browser.deb"
+checksum=$(sha256sum "$release/pipit-browser.deb" | cut -d' ' -f1)
+for kind in new month day; do  # Same content: see pipit/updates.py
+    printf '{"version": "%s", "sha256": "%s"}\n' "$version" "$checksum" \
+        > "$release/check-$kind.json"
+done
+(cd "$release" && sha256sum pipit-browser.deb > SHA256SUMS)

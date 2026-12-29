@@ -3,7 +3,7 @@
 import time
 import weakref
 
-from gi.repository import Gdk, GLib, GObject, Gtk
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
 from ..core import address, logins
 from ..ui.error_page import ErrorPage
@@ -46,7 +46,7 @@ class Tab(GObject.Object):
         self.pinned = False
         self.reading = False     # Showing the reading view
         self._reading_next = False
-        self.zoom = 1.0
+        self.zoom = browser.default_zoom
         self.muted = False
         self._filter = None      # Content filter the current view uses
         self._show(StartPage(browser, self.load))
@@ -73,7 +73,7 @@ class Tab(GObject.Object):
             if view is self.view:
                 view.load_uri(uri)
 
-        self.browser.engine.blocker.when_ready(start)
+        self.browser.engine.when_ready(start)
         self.emit("changed")
 
     def _must_encrypt(self, uri):
@@ -333,6 +333,7 @@ class Tab(GObject.Object):
         view.connect("close", self._on_close)
         view.connect("mouse-target-changed", self._on_hover)
         view.connect("permission-request", self._on_permission)
+        view.connect("context-menu", self._on_context_menu)
         view.connect("enter-fullscreen", lambda *_: self.browser.set_page_fullscreen(True))
         view.connect("leave-fullscreen", lambda *_: self.browser.set_page_fullscreen(False))
         for name in ("title", "uri", "estimated-load-progress", "is-loading",
@@ -382,6 +383,8 @@ class Tab(GObject.Object):
             return
         if prop.name == "favicon":
             self.icon = view.get_favicon()
+            if self.icon and not self._showing_error():
+                self.browser.keep_icon(view.get_uri() or "", self.icon)
         if prop.name == "title" and view.get_title():
             self.browser.history.set_title(view.get_uri() or "", view.get_title())
         if not self._showing_error():
@@ -457,6 +460,40 @@ class Tab(GObject.Object):
         else:
             request.deny()
         return True
+
+    def _on_context_menu(self, view, menu, target):
+        """Add what WebKit's own menu for links and selected text lacks."""
+        from gi.repository import WebKit
+
+        def add(position, text, run):
+            # Two entries with the same name would do the same thing.
+            action = Gio.SimpleAction.new(f"pipit{position}", None)
+            action.connect("activate", lambda *_: run())
+            menu.insert(WebKit.ContextMenuItem.new_from_gaction(action, text, None), position)
+
+        def search():
+            view.evaluate_javascript("String(getSelection())", -1, reader.WORLD, None, None, found)
+
+        def found(_view, result):
+            try:
+                text = view.evaluate_javascript_finish(result).to_string().strip()
+            except GLib.Error:
+                return
+            if text:
+                self.browser.search(text[:500])
+
+        link = target.get_link_uri() if target.context_is_link() else ""
+        for number, item in enumerate(menu.get_items()):
+            if item.get_stock_action() == WebKit.ContextMenuAction.OPEN_LINK_IN_NEW_WINDOW:
+                menu.remove(item)
+                add(number, "Open Link in New Tab",
+                    lambda: self.browser.open_tab(link, background=True, after=self))
+                if address.host_of(link):
+                    add(number + 1, "Open Link in Private Window",
+                        lambda: self.browser.open_private(link))
+        if target.context_is_selection():
+            add(0, "Search for Selected Text", search)
+        return False
 
     def _on_hover(self, view, target, _modifiers):
         if view is self.view:

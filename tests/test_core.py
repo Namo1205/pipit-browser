@@ -6,19 +6,22 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from pipit.core import (address, blockrules, bookmark_file, filenames, filterlist, logins,
-                       old_name, other_browsers, policy, storage)
+                       old_name, other_browsers, paths, policy, storage)
 from pipit.core.bookmarks import Bookmarks, tree
 from pipit.core.history import History
-from pipit.core.settings import Settings
+from pipit.core.icons import Icons
+from pipit.core.profiles import Profiles
+from pipit.core.settings import CUSTOM, Settings
+from tools import count_users
 
 SEARCH = "https://s.example/?q={query}"
 
 
 class OldNameTest(unittest.TestCase):
     def test_data_moves_once(self):
-        from unittest import mock
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": f"{home}/c",
@@ -120,6 +123,13 @@ class OtherBrowsersTest(unittest.TestCase):
             {"url": "https://c.com/", "title": "https://c.com/", "folder": ["Work"]},
             {"url": "https://d.com/", "title": "D", "folder": ["Other bookmarks"]}])
         self.assertEqual(history, [{"url": "https://a.com/", "title": "A", "time": 1700000000}])
+        self.database(
+            profile / "Favicons", "CREATE TABLE icon_mapping (page_url, icon_id)",
+            "CREATE TABLE favicon_bitmaps (icon_id, image_data, width)",
+            "INSERT INTO icon_mapping VALUES ('https://b.com/x', 1), ('https://secret.com/', 2)",
+            "INSERT INTO favicon_bitmaps VALUES (1, x'01', 16), (1, x'02', 32), (2, x'03', 32)")
+        self.assertEqual(other_browsers.icons(found[0], ["https://b.com/", "https://c.com/"]),
+                         {"https://b.com/x": b"\x02"})
         self.assertEqual(list((self.home / "cache/pipit").iterdir()), [])  # No copy left.
 
     def test_firefox(self):
@@ -139,6 +149,16 @@ class OtherBrowsersTest(unittest.TestCase):
         self.assertEqual(other_browsers.read(found[0]), (
             [{"url": "https://a.com/", "title": "A", "folder": ["Work"]}],
             [{"url": "https://a.com/", "title": "https://a.com/", "time": 1700000000}]))
+        self.assertEqual(other_browsers.icons(found[0], ["https://a.com/"]), {})  # No file
+        self.database(
+            profile / "favicons.sqlite", "CREATE TABLE moz_icons (id, data, width)",
+            "CREATE TABLE moz_pages_w_icons (id, page_url)",
+            "CREATE TABLE moz_icons_to_pages (page_id, icon_id)",
+            "INSERT INTO moz_icons VALUES (7, x'09', 32)",
+            "INSERT INTO moz_pages_w_icons VALUES (3, 'https://a.com/')",
+            "INSERT INTO moz_icons_to_pages VALUES (3, 7)")
+        self.assertEqual(other_browsers.icons(found[0], ["https://a.com/"]),
+                         {"https://a.com/": b"\x09"})
 
     def test_merged_history_keeps_order(self):
         history = History(self.home / "h.json")
@@ -252,13 +272,118 @@ class SettingsTest(FileTest):
         self.assertIs(bad["block_ads"], True)
 
 
+    def test_profiles_share_some_settings(self):
+        first = Settings(self.dir / "first.json")
+        other = Settings(self.dir / "other.json", first)
+        other["dark_theme"] = True
+        other["search_engine"] = "Bing"
+        self.assertTrue(Settings(first.path)["dark_theme"])
+        self.assertEqual(first["search_engine"], "DuckDuckGo")
+        self.assertTrue(other.private_copy()["dark_theme"])
+
+    def test_own_search_address(self):
+        settings = Settings(self.dir / "s.json")
+        settings["search_engine"] = CUSTOM
+        self.assertIn("duckduckgo", settings.search_url)  # Nothing usable typed yet
+        settings["custom_search"] = "http://plain.example/?q=%s"
+        self.assertIn("duckduckgo", settings.search_url)
+        settings["custom_search"] = "https://my.example/{x}?q=%s"
+        self.assertEqual(address.search(" two  words ", settings.search_url),
+                         "https://my.example/%7Bx%7D?q=two+words")
+
+    def test_sites_to_stay_signed_in(self):
+        settings = Settings(self.dir / "s.json")
+        settings.stay_signed_in_on("a.com", True)
+        settings.stay_signed_in_on("b.com", True)
+        settings.stay_signed_in_on("b.com", False)
+        self.assertEqual(Settings(settings.path).signed_in_sites, {"a.com"})
+
+
+class CountTest(unittest.TestCase):
+    def test_totals_over_all_releases(self):
+        def release(**counts):
+            return {"assets": [{"name": name.replace("_", "-") + ending, "download_count": count}
+                               for name, count in counts.items()
+                               for ending in [".deb" if name == "pipit_browser" else ".json"]]}
+        counts = count_users.totals([
+            release(pipit_browser=5, check_new=3, check_day=9, other=50),
+            release(pipit_browser=2, check_month=1)])
+        self.assertEqual(counts, {"installer": 7, "new": 3, "month": 1, "day": 9})
+        rows = count_users.add([{"date": "2027-01-01"}, {"date": "2027-01-02"}], "2027-01-02",
+                               counts)
+        self.assertEqual([r["date"] for r in rows], ["2027-01-01", "2027-01-02"])
+        self.assertEqual(rows[-1]["new"], 3)
+        midnight = 1798761600  # 2027-01-01
+        self.assertEqual(count_users.day_of(midnight + 600), "2026-12-31")
+        self.assertEqual(count_users.day_of(midnight + 80000), "2027-01-01")
+
+
+class ProfilesTest(FileTest):
+    def setUp(self):
+        super().setUp()
+        for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+            patch = mock.patch.dict(os.environ, {name: str(self.dir / name)})
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_add_change_and_remove(self):
+        profiles = Profiles()
+        work = profiles.add(" My  work ", 8)
+        self.assertEqual((work["name"], work["colour"]), ("My work", 2))
+        self.assertTrue(profiles.problem("my WORK"))
+        self.assertFalse(profiles.problem("my WORK", work["id"]))
+        self.assertTrue(profiles.problem("  "))
+        profiles.last = work["id"]
+        profiles.change(work["id"], "Office", 1)
+        profiles.change("", "Me", 3)
+        again = Profiles()
+        self.assertEqual([p["name"] for p in again.all()], ["Me", "Office"])
+        self.assertEqual(again.last, work["id"])
+        self.assertEqual(again.get(work["id"])["keyring"], work["keyring"])  # Not renamed
+
+        folder = paths.ensure(paths.data_dir(work["id"]))
+        self.assertEqual(folder.parent.parent, paths.data_dir())
+        (folder / "bookmarks.json").write_text("x")
+        again.remove("")
+        again.remove(work["id"])
+        self.assertEqual([p["name"] for p in again.all()], ["Me"])
+        self.assertEqual(again.last, "")
+        self.assertFalse(folder.exists())
+        paths.ensure(folder)  # Written while it closed
+        Profiles().sweep()
+        self.assertFalse(folder.exists())
+
+    def test_a_damaged_list_cannot_point_elsewhere(self):
+        storage.save(paths.config_dir() / "profiles.json", {
+            "profiles": [{"id": "../../x", "name": "Bad"}, 5, {"id": "12345678", "name": ""}],
+            "removed": ["..", "/"], "last": "nope"})
+        profiles = Profiles()
+        self.assertEqual([p["id"] for p in profiles.all()], ["", "12345678"])
+        self.assertEqual(profiles._removed, [])
+        self.assertEqual(profiles.last, "")
+
+    def test_icons(self):
+        icons = Icons(self.dir / "icons")
+        page = "https://a.com/x"
+        self.assertTrue(icons.wants(page))
+        self.assertFalse(icons.store(page, b"<svg>"))
+        self.assertTrue(icons.store(page, b"\x89PNG\r\n\x1a\nrest"))
+        self.assertFalse(icons.wants("https://a.com/other"))
+        self.assertTrue(icons.path("https://a.com/other").is_file())
+        icons.store("https://b.com/", b"\x89PNG\r\n\x1a\nrest")
+        icons.keep_only(["https://b.com/page", "file:///x"])
+        self.assertIsNone(icons.path(page))
+        self.assertIsNotNone(icons.path("https://b.com/"))
+        self.assertIsNone(icons.path("file:///x"))
+
+
 class ListsTest(FileTest):
     def test_bookmarks(self):
         path = self.dir / "b.json"
         marks = Bookmarks(path)
-        self.assertTrue(marks.toggle("https://a.com", "A"))
+        marks.add("https://a.com", "A")
         self.assertIn("https://a.com", Bookmarks(path))
-        self.assertFalse(marks.toggle("https://a.com", "A"))
+        marks.remove("https://a.com")
         self.assertEqual(Bookmarks(path).all(), [])
 
     def test_bookmark_folders(self):
@@ -286,8 +411,20 @@ class ListsTest(FileTest):
                           for e in tree(saved.all(), ("Work",))], ["Deep", "Bar", "New"])
         saved.remove("https://bar.com", ["Work"])
         self.assertIn("https://bar.com", saved)
-        saved.move(saved.all()[0], ["Work", "Deep"])
+        saved.change(saved.all()[0], folder=["Work", "Deep"])
         self.assertEqual(len(tree(saved.all(), ("Work", "Deep"))), 2)
+
+    def test_sorting_bookmarks(self):
+        marks = Bookmarks(self.dir / "b.json")
+        for name in "abc":
+            marks.add(f"https://{name}.com", name)
+        marks.add_all([{"url": "https://in.com", "title": "in", "folder": ["Work"]}])
+        a, b, c, inside = marks.all()
+        marks.place(c, a)
+        marks.place(a, None)
+        self.assertEqual("".join(i["title"] for i in marks.all()), "cbina")
+        marks.place(a, ("Work", [inside]))
+        self.assertEqual("".join(i["title"] for i in Bookmarks(marks.path).all()), "cbain")
 
     def test_history(self):
         path = self.dir / "h.json"

@@ -12,7 +12,7 @@ For Ubuntu 24.04 or newer:
     wget -T 10 -O pipit-browser.deb https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb
     sudo apt install ./pipit-browser.deb
 
-Run the same commands again to update. To remove it: `sudo apt remove pipit-browser`
+From version 1.6.0 on, Pipit tells you about a new version and installs it when you agree. Running the same commands again also works. To remove it: `sudo apt remove pipit-browser`
 
 To make it the default browser, open Settings and press "Make default".
 
@@ -32,6 +32,9 @@ The same list is in the app: menu, then "What Pipit can do" (F1). Pipit uses a l
 | Zoom | Make a page larger or smaller. Ctrl+0 resets it. | Ctrl++  Ctrl+- |
 | Print or save as PDF | Choose "Print to File" for a PDF. | Ctrl+P |
 | Screenshot | Saves the whole page as a picture in Downloads. | Ctrl+Shift+S |
+| Translate | Opens Google's translated copy of a page. In the menu. |  |
+| Search for selected text | Select words on a page and right-click them. |  |
+| Spelling | Mistakes are underlined. Right-click one for suggestions. |  |
 | Full screen | Hides everything but the page. | F11 |
 
 ### Tabs
@@ -39,9 +42,10 @@ The same list is in the app: menu, then "What Pipit can do" (F1). Pipit uses a l
 | Feature | What it does | Keys |
 |---|---|---|
 | New tab | Or press + beside your tabs. | Ctrl+T |
+| New window | Shares its logins with your other windows. | Ctrl+N |
 | Reopen closed tab | Brings back the last one, with its history. | Ctrl+Shift+T |
 | All tabs and memory | Find a tab, see memory used, put tabs to sleep. | Ctrl+Shift+A |
-| Tab menu | Right-click a tab to pin, mute, copy or close it. |  |
+| Tab menu | Right-click a tab to pin, mute, copy or move it to a window. |  |
 | Tabs at the side | Easier to read with many tabs. Turn on in Settings. |  |
 | Open in the background | Hold Ctrl and click a link, or use the middle button. |  |
 
@@ -52,6 +56,7 @@ The same list is in the app: menu, then "What Pipit can do" (F1). Pipit uses a l
 | Ad blocking | Always on. Press the shield to turn it off for one site. |  |
 | Private window | Forgets everything when closed. | Ctrl+Shift+N |
 | Clear everything | Closes all tabs and deletes history and logins. | Ctrl+Shift+Delete |
+| Stay signed in on a site | Press the shield and turn it on. Elsewhere, logins end when Pipit closes. |  |
 | Saved passwords | Encrypted, and filled in only when you press the key. | Ctrl+Shift+L |
 | Strong passwords | Press the key in a sign-up form to create one. |  |
 | Password check | Asks you to check the address before a first password. |  |
@@ -61,10 +66,13 @@ The same list is in the app: menu, then "What Pipit can do" (F1). Pipit uses a l
 
 | Feature | What it does | Keys |
 |---|---|---|
-| Bookmarks | Press the star. Folders and bookmarks appear under the address bar. | Ctrl+D |
+| Profiles | Separate bookmarks, history, logins and passwords, for each person or for work and home. Press the round button at the top. |  |
+| Bookmarks | Press the star. They fill the bar under the address, where you can drag, right-click and sort them into folders. | Ctrl+D |
+| All bookmarks | Search, edit, import and export them. | Ctrl+Shift+O |
 | History | Pages you have visited. | Ctrl+H |
 | Downloads | Files saved since Pipit was opened. | Ctrl+J |
 | Import from another browser | Bookmarks with their folders, history and passwords. In the menu. |  |
+| Updates | Pipit tells you when a new version is ready and installs it when you agree. |  |
 
 Also: Ctrl+, opens Settings, Ctrl+W closes a tab, Ctrl+Tab and Ctrl+1 to Ctrl+9 switch tabs, Ctrl+R reloads, Alt+Left and Alt+Right go back and forward, F12 opens developer tools.
 
@@ -73,15 +81,27 @@ Also: Ctrl+, opens Settings, Ctrl+W closes a tab, Ctrl+Tab and Ctrl+1 to Ctrl+9 
 | Folder | Contents |
 |---|---|
 | `~/.config/pipit/` | Settings |
-| `~/.local/share/pipit/` | Bookmarks, history, cookies, site storage, downloaded ad filters |
-| `~/.local/share/keyrings/Pipit_passwords.keyring` | Saved passwords, encrypted |
+| `~/.local/share/pipit/` | Bookmarks, history, site icons, cookies, site storage, downloaded ad filters |
+| `profiles/` inside each of these folders | The same for every further profile |
+| `~/.local/share/keyrings/Pipit_passwords*.keyring` | Saved passwords, encrypted, one file for each profile |
 | `~/.cache/pipit/` | Cache, compiled ad filters (about 60 MB) |
 
-Cookies and site storage are saved only if "Stay signed in after closing" is on. It is off by default.
+Logins end when Pipit closes. To stay signed in on one site, press the shield beside its address; Pipit then keeps that site's cookies. "Stay signed in everywhere" in Settings keeps the cookies and storage of all sites. Neither is encrypted, as in other browsers on Linux.
+
+Profiles keep data apart, but they are not a lock: anyone using your computer account can open every profile. Only the saved passwords are protected, by a main password for each profile.
+
+## What Pipit contacts
+
+- The sites you open, and the search engine you choose.
+- `github.com`, once a day, to look for a new version. Turn it off in Settings, under Updates.
+- `easylist.to`, only if you turn on weekly ad filter updates or press "Update now".
+- `translate.google.com`, only when you translate a page.
+
+There is no Pipit server. The daily check also shows how many people use Pipit: GitHub counts how often a file is downloaded, and Pipit asks for `check-new.json` the first time ever, `check-month.json` the first time in a month and `check-day.json` on other days. All three have the same content, and nothing about you is sent. GitHub sees your network address, as with any visit. The results are [public](https://namo1205.github.io/pipit-browser/numbers.html).
 
 ## Ad blocking
 
-EasyList and EasyPrivacy are built in and run inside WebKit. On first start, and after an update, they are compiled for about 10 seconds in a separate process; pages opened before that are not filtered. Lists change only when you press "Update ad filters now" or turn on weekly updates. Turn blocking off for one site with the shield beside the address.
+EasyList and EasyPrivacy are built in and run inside WebKit. On first start, and after an update, they are compiled for about 10 seconds in a separate process; pages opened before that are not filtered. Lists change only when you press "Update now" in Settings or turn on weekly updates. Turn blocking off for one site with the shield beside the address.
 
 Ads served by the site itself, such as YouTube's video ads, may still appear. The lists are by [The EasyList authors](https://easylist.to/), licensed CC BY-SA 3.0.
 
@@ -102,7 +122,7 @@ To back them up, copy the keyring file listed above. Ubuntu's "Passwords and Key
 
 ## Password safety
 
-- Logins are kept in memory and end when Pipit closes.
+- Logins are kept in memory and end when Pipit closes, except on sites you choose.
 - Unencrypted sites open over HTTPS, or show a warning first. Forms that would send data without encryption are stopped. Devices on your home network are exempt.
 - The first time you select a password field on a site, Pipit asks you to check the address. The site's real domain is in bold.
 - Crash dumps are off, because they could contain typed text.
@@ -124,7 +144,9 @@ With `xvfb` and `xdotool` installed, tests run on a hidden display and include r
 
 `pipit/core/` must not import GTK. Web views are created only in `pipit/web/view_factory.py`.
 
-    packaging/build_deb.sh       Build the package in dist/
+    packaging/build_deb.sh       Build the package, and the files of a release, in dist/
+
+To publish a version: change it in `pipit/__init__.py`, build, then create the release `vVERSION` with every file in `dist/release-VERSION`. Pipit finds updates through those files, so none may be missing. `.github/workflows/count.yml` notes the download counts every night on the branch `numbers`.
 
 ## Licence
 

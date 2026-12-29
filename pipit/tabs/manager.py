@@ -2,9 +2,10 @@
 
 import time
 
-from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
+from gi.repository import Gdk, GObject, Gtk, Pango
 
 from ..ui.tabs_panel import TabsPanel
+from ..ui.widgets import context_menu
 from .tab import SUSPENDED, Tab
 
 
@@ -64,6 +65,7 @@ class TabManager(GObject.Object):
         super().__init__()
         self._browser = browser
         self._tabs = {}  # page widget -> Tab
+        self._handlers = {}
         self.current = None
         self._closed = []  # Snapshots, most recent last
         self.widget = Gtk.Notebook(scrollable=True, show_border=False, vexpand=True,
@@ -84,15 +86,10 @@ class TabManager(GObject.Object):
     def open(self, uri="", background=False, after=None, view=None, asleep=None):
         """`asleep` is a snapshot to open suspended, instead of `uri`."""
         tab = Tab(self._browser)
-        self._tabs[tab.widget] = tab
-        label = TabLabel(tab, self.close, self._open_menu)
         position = -1
         if after:
             position = max(self.widget.page_num(after.widget) + 1, self._pinned_count())
-        self.widget.insert_page(tab.widget, label, position)
-        self.widget.set_tab_reorderable(tab.widget, True)
-        tab.connect("changed", self._on_tab_changed, label)
-        tab.connect("close-requested", self.close)
+        self._insert(tab, position)
         if view:
             tab.adopt(view, after)
         elif asleep:
@@ -103,15 +100,37 @@ class TabManager(GObject.Object):
             self.widget.set_current_page(self.widget.page_num(tab.widget))
         return tab
 
+    def _insert(self, tab, position):
+        label = TabLabel(tab, self.close, self._open_menu)
+        self._tabs[tab.widget] = tab
+        self._handlers[tab.widget] = (tab.connect("changed", self._on_tab_changed, label),
+                                      tab.connect("close-requested", self.close))
+        self.widget.insert_page(tab.widget, label, position)
+        self.widget.set_tab_reorderable(tab.widget, True)
+
+    def _remove(self, tab):
+        if tab is self.current:
+            self.current = None
+        self.widget.remove_page(self.widget.page_num(tab.widget))
+        del self._tabs[tab.widget]
+        for handler in self._handlers.pop(tab.widget):
+            tab.disconnect(handler)
+
+    def move_to(self, tab, other):
+        """Hand a tab, with its page as it is, to the manager of another window."""
+        self._remove(tab)
+        tab.browser, tab.pinned = other._browser, False
+        other._insert(tab, -1)
+        other.widget.set_current_page(-1)
+        if not self._tabs:
+            self.emit("empty")
+
     def close(self, tab):
         if tab.widget not in self._tabs:
             return
         if tab.uri:
             self._closed = self._closed[-9:] + [tab.snapshot()]
-        if tab is self.current:
-            self.current = None
-        self.widget.remove_page(self.widget.page_num(tab.widget))
-        del self._tabs[tab.widget]
+        self._remove(tab)
         tab.close()
         if not self._tabs:
             self.emit("empty")
@@ -165,33 +184,22 @@ class TabManager(GObject.Object):
         entries = (
             (("Reload", tab.reload, bool(tab.uri)),
              ("Duplicate", lambda: self.open(asleep=tab.snapshot(), after=tab), bool(tab.uri)),
+             ("Move to a new window", lambda: self._browser.move_out(tab),
+              len(self._tabs) > 1 and not self._browser.private),
              ("Unpin" if tab.pinned else "Pin", lambda: self.pin(tab, not tab.pinned), True),
              ("Unmute" if tab.muted else "Mute", lambda: tab.set_muted(not tab.muted),
               bool(tab.uri)),
              ("Put to sleep", tab.suspend, tab is not self.current and tab.can_suspend())),
-            (("Close other tabs", lambda: [self.close(t) for t in others], bool(others)),
+            (("Reopen closed tab", self.reopen, bool(self._closed)),
+             ("Close other tabs", lambda: [self.close(t) for t in others], bool(others)),
              ("Close tab", lambda: self.close(tab), True)))
-        menu, group = Gio.Menu(), Gio.SimpleActionGroup()
-        for section in entries:
-            part = Gio.Menu()
-            for text, run, enabled in section:
-                action = Gio.SimpleAction.new(f"item{len(group.list_actions())}", None)
-                action.set_enabled(enabled)
-                action.connect("activate", lambda _a, _p, run=run: run())
-                group.add_action(action)
-                part.append(text, "tab." + action.get_name())
-            menu.append_section(None, part)
-        popover = Gtk.PopoverMenu.new_from_model(menu)
-        popover.insert_action_group("tab", group)
-        popover.set_parent(self.widget)
         found, bounds = label.compute_bounds(self.widget)
+        area = Gdk.Rectangle()
         if found:
-            area = Gdk.Rectangle()
             area.x, area.y = int(bounds.get_x()), int(bounds.get_y())
             area.width, area.height = int(bounds.get_width()), int(bounds.get_height())
-            popover.set_pointing_to(area)
-        popover.connect("closed", lambda p: GLib.idle_add(lambda: p.unparent() and False))
-        popover.popup()
+        # At the notebook: a menu inside a tab label does not appear.
+        context_menu(self.widget, entries, area if found else None)
 
     def select(self, number):
         """Tabs 1 to 8 by position; 9 is the last one."""

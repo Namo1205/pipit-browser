@@ -6,6 +6,8 @@ from .widgets import box, label
 
 SWITCHES = (
     ("Block ads and trackers", "Turn off if this site does not work properly.", "win.blocking"),
+    ("Stay signed in on this site", "Keeps its logins on this computer when Pipit closes.",
+     "win.stay-signed-in"),
     ("Show images", "Turn off to use less memory and data.", "win.images"),
     ("Run JavaScript", "Turn off for speed. Many sites need it.", "win.javascript"),
     ("Remember images and JavaScript", "Use these two choices on every visit.",

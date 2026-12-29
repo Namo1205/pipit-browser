@@ -24,7 +24,7 @@ def resolve(text, search_url):
         scheme = _guess_scheme(text)
         if scheme:
             return scheme + text
-    return search_url.replace("{query}", quote_plus(text))
+    return search(text, search_url)
 
 
 def _guess_scheme(text):
@@ -60,6 +60,16 @@ def host_of(uri):
         return (parts.hostname or "") if parts.scheme in ("http", "https") else ""
     except ValueError:
         return ""
+
+
+def search(text, search_url):
+    return search_url.replace("{query}", quote_plus(" ".join(text.split())))
+
+
+def translated(uri, language):
+    """Google's translated copy of a page."""
+    return ("https://translate.google.com/translate?sl=auto&tl="
+            + quote(language or "en") + "&u=" + quote(uri, safe=""))
 
 
 def is_insecure(uri):

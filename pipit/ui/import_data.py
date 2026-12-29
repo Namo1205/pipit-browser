@@ -68,20 +68,24 @@ class ImportData(Gtk.Window):
         button.set_label("Reading…")
 
         def work():
+            found = None
             try:
                 found = other_browsers.read(profile)
+                icons = other_browsers.icons(profile, [b["url"] for b in found[0]])
             except Exception as error:  # Any damaged or unknown file format.
                 print(f"pipit: could not read {profile.folder}: {error}")
-                found = None
-            GLib.idle_add(finished, found)
+                icons = {}
+            GLib.idle_add(finished, found, icons)
 
-        def finished(found):
+        def finished(found, icons):
             if found is None:
                 button.set_label("Could not be read")
             else:
                 bookmarks, moved = self._parent.bookmarks.add_all(found[0])
-                pages = self._parent.app_history.add_all(found[1])
-                self._parent.apply_layout()
+                pages = self._parent.profile.history.add_all(found[1])
+                for url, picture in icons.items():
+                    self._parent.icons.store(url, picture)
+                self._parent.bookmarks_changed()
                 folders = f", {moved} put in folders" if moved else ""
                 button.set_label(f"{bookmarks} bookmarks{folders}, {pages} pages added")
             return GLib.SOURCE_REMOVE

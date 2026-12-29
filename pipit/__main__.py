@@ -64,12 +64,16 @@ def main():
     from .core import old_name
     old_name.move()
     from .core.settings import Settings
-    settings = Settings()
-    if settings["low_memory_graphics"]:
+    if Settings()["low_memory_graphics"]:
         from .web import graphics
         graphics.apply()
     from .app import App
-    return App(settings).run(sys.argv)
+    app = App()
+    code = app.run(sys.argv)
+    if app.restart:
+        import os
+        os.execv("/usr/bin/pipit-browser", ["pipit-browser", "--reopen"])
+    return code
 
 
 if __name__ == "__main__":

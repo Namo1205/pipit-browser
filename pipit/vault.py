@@ -8,8 +8,8 @@ unlike attributes, labels are encrypted on disk.
 from gi.repository import Gio, GLib
 
 from .core.logins import Key
+from .core.profiles import FIRST_KEYRING
 
-KEYRING = "Pipit passwords"
 OLD_KEYRING = "Lite passwords"  # Until version 1.4.0
 SCHEMA = "io.github.Namo1205.Pipit.Login"
 IDLE_SECONDS = 600
@@ -35,7 +35,9 @@ def _run(steps, done):
 
 
 class Vault:
-    def __init__(self):
+    def __init__(self, name=FIRST_KEYRING):
+        """`name` is the keyring's. Each profile has one, with its own password."""
+        self._name = name
         self._service = self._keyring = None
         self._items = {}   # Key -> address of the item in the service
         self._timer = 0
@@ -70,7 +72,8 @@ class Vault:
             result = yield lambda cb: self._service.load_collections(None, cb)
             self._service.load_collections_finish(result)
         found = {c.get_label(): c for c in self._service.get_collections() or ()}
-        self._keyring = found.get(KEYRING) or found.get(OLD_KEYRING)
+        self._keyring = found.get(self._name) or (
+            found.get(OLD_KEYRING) if self._name == FIRST_KEYRING else None)
         if not self._keyring:
             return NEW
         if not self._keyring.get_locked():
@@ -103,7 +106,7 @@ class Vault:
         self._opening = True
         if state == NEW:
             result = yield lambda cb: Secret.Collection.create(
-                self._service, KEYRING, None, Secret.CollectionCreateFlags.NONE, None, cb)
+                self._service, self._name, None, Secret.CollectionCreateFlags.NONE, None, cb)
             try:
                 self._keyring = Secret.Collection.create_finish(result)
             except GLib.Error as error:
@@ -211,6 +214,18 @@ class Vault:
             self.on_change()
             return True
         self._use(steps, done)
+
+    def delete_all(self, done):
+        """Delete the whole keyring, for a profile that is removed. `done(ok, error)`."""
+        def steps():
+            state = yield from self._check()
+            if state != NEW:
+                path = self._keyring.get_object_path()
+                self.lock()
+                yield from self._call(path, "Collection", "Delete")
+                self._keyring = None
+            return True
+        _run(steps(), done)
 
     def _use(self, steps, done):
         if not self.unlocked:

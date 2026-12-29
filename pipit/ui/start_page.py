@@ -5,7 +5,7 @@ import zlib
 from gi.repository import Gtk
 
 from ..core import address
-from .widgets import box, label, short_label
+from .widgets import box, label, short_label, site_icon
 
 COLUMNS, SHOWN = 4, 8
 TIPS = (
@@ -13,8 +13,8 @@ TIPS = (
      "press the shield beside its address."),
     ("Tabs go to sleep", "Tabs you are not using give their memory back, "
      "and wake when you select them."),
-    ("Logins stay private", "You are signed out when Pipit closes. "
-     "You can change this in Settings."),
+    ("Logins stay private", "You are signed out when Pipit closes. Press the shield "
+     "to stay signed in on a site."),
 )
 PRIVATE_TIPS = (
     ("Nothing is remembered", "Pages, searches and logins from this window "
@@ -29,10 +29,11 @@ class StartPage(Gtk.ScrolledWindow):
     def __init__(self, browser, on_open):
         super().__init__(hexpand=True, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self._on_open = on_open
-        self._search_url = browser.settings.search_url
+        self._browser = browser
         page = box(True, 24, halign=Gtk.Align.CENTER, width_request=640)
         page.add_css_class("start-page")
-        page.append(label("Private window" if browser.private else "Pipit", "big-title", xalign=0.5))
+        page.append(label("Private window" if browser.private else browser.profile.name
+                          if browser.profile.id else "Pipit", "big-title", xalign=0.5))
 
         search = Gtk.Entry(placeholder_text="Search the web or type an address",
                            primary_icon_name="system-search-symbolic")
@@ -48,15 +49,21 @@ class StartPage(Gtk.ScrolledWindow):
         self.set_child(page)
 
     def _on_search(self, entry):
-        self._on_open(address.resolve(entry.get_text(), self._search_url))
+        self._on_open(address.resolve(entry.get_text(), self._browser.settings.search_url))
 
     def _tiles(self, sites):
         grid = Gtk.Grid(column_homogeneous=True, column_spacing=8, row_spacing=8)
         for index, site in enumerate(sites):
-            letter = label(site["name"][:1].upper(), "tile-letter",
-                           f"tint-{zlib.crc32(site['name'].encode()) % 6}",
-                           xalign=0.5, halign=Gtk.Align.CENTER)
-            content = box(True, 8, (letter, short_label(site["name"], 16, xalign=0.5)))
+            icon = self._browser.icons.path(site["url"])
+            if icon:
+                sign = box(children=(site_icon(icon, 28),), halign=Gtk.Align.CENTER)
+                sign.get_first_child().set_hexpand(True)
+                sign.add_css_class("tile-icon")
+            else:
+                sign = label(site["name"][:1].upper(), "tile-letter",
+                             f"tint-{zlib.crc32(site['name'].encode()) % 6}",
+                             xalign=0.5, halign=Gtk.Align.CENTER)
+            content = box(True, 8, (sign, short_label(site["name"], 16, xalign=0.5)))
             button = Gtk.Button(child=content, has_frame=False, tooltip_text=site["url"])
             button.add_css_class("tile")
             button.connect("clicked", lambda _b, url=site["url"]: self._on_open(url))
