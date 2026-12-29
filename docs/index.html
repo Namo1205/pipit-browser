@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipit, a small web browser for Ubuntu</title>
+<meta name="description" content="A free web browser for Ubuntu that uses little memory, blocks ads and keeps your passwords encrypted.">
+<meta property="og:title" content="Pipit, a small web browser for Ubuntu">
+<meta property="og:description" content="Uses little memory, blocks ads and keeps your passwords encrypted.">
+<meta property="og:image" content="https://namo1205.github.io/pipit-browser/start.webp">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root { --bg: #ffffff; --soft: #edf1f4; --text: #1d2733; --muted: #55616e; --line: #d3dbe1;
+        --accent: #1f6f8b; --on-accent: #ffffff; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1b2024; --soft: #262c33; --text: #e8edf1; --muted: #a9b4be; --line: #3a434c;
+          --accent: #6cbad6; --on-accent: #12181c; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 17px/1.6 Ubuntu, "Noto Sans", system-ui, sans-serif; }
+main, header, footer { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+header { display: flex; align-items: center; gap: 24px; padding-top: 20px; padding-bottom: 20px; }
+header .name { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px;
+               margin-right: auto; }
+a { color: var(--accent); }
+header a { text-decoration: none; }
+header .name { color: var(--text); }
+h1 { font-size: clamp(34px, 6vw, 54px); line-height: 1.1; letter-spacing: -.02em; margin: 40px 0 16px;
+     max-width: 14em; text-wrap: balance; }
+h2 { font-size: 30px; line-height: 1.2; letter-spacing: -.01em; margin: 0 0 12px; }
+h3 { font-size: 18px; margin: 0 0 4px; }
+p { margin: 0 0 14px; max-width: 62ch; }
+.lead { font-size: 20px; color: var(--muted); }
+.muted { color: var(--muted); font-size: 15px; }
+.button { display: inline-block; background: var(--accent); color: var(--on-accent);
+          text-decoration: none; font-weight: 600; padding: 13px 24px; border-radius: 10px; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--accent);
+          outline-offset: 3px; }
+.start { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 26px 0 40px; }
+img { max-width: 100%; height: auto; display: block; }
+.shot { border: 1px solid var(--line); border-radius: 12px; }
+section { padding: 72px 0 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 28px 40px;
+        margin-top: 24px; }
+.grid p { margin: 0; color: var(--muted); }
+.pair { display: grid; grid-template-columns: 2fr 3fr; gap: 56px; align-items: center; }
+.pair.flip { grid-template-columns: 3fr 2fr; } .pair.flip .shot { order: -1; }
+.pair + .pair { margin-top: 56px; }
+code, pre { font-family: "Ubuntu Mono", "Noto Sans Mono", monospace; }
+.steps { background: var(--soft); border-radius: 16px; padding: 36px; display: grid; gap: 28px 48px;
+         grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.steps > * { min-width: 0; }
+.steps p { margin-bottom: 10px; }
+pre { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px;
+      margin: 12px 0; font-size: 15px; line-height: 1.7; white-space: pre-wrap;
+      overflow-wrap: anywhere; }
+button { font: inherit; font-size: 15px; color: var(--accent); background: var(--bg); cursor: pointer;
+         border: 1px solid var(--line); border-radius: 8px; padding: 7px 16px; }
+button:hover { border-color: var(--accent); }
+footer { margin-top: 80px; }
+footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: none; }
+@media (max-width: 760px) {
+  .pair, .pair.flip, .steps { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .pair .shot, .pair.flip .shot { order: 2; }
+  .steps { padding: 24px 20px; }
+  section { padding-top: 56px; }
+  header .links { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <a class="name" href="#top"><img src="icon.svg" width="34" height="34" alt="">Pipit</a>
+  <a class="links" href="#features">Features</a>
+  <a class="links" href="#know">Good to know</a>
+  <a href="https://github.com/Namo1205/pipit-browser">Source code</a>
+</header>
+<main id="top">
+  <h1>A small browser that gives your memory back</h1>
+  <p class="lead">Pipit is a free web browser for Ubuntu. It uses about 40 MB when you open it, puts tabs you are not using to sleep, and blocks ads from the start.</p>
+  <div class="start">
+    <a class="button" href="#install">Install Pipit</a>
+    <span class="muted">For Ubuntu 24.04 or newer</span>
+  </div>
+  <img class="shot" src="start.webp" width="1100" height="750" alt="Pipit's start page, with a search box and the sites you visit most">
+
+  <section id="features">
+    <div class="pair">
+      <div>
+        <h2>Tabs that go to sleep</h2>
+        <p>A tab you have left alone gives its memory back. It stays in your list and loads again when you return. You can see how much memory Pipit is using at any time.</p>
+      </div>
+      <img class="shot" src="page.webp" width="1100" height="750" loading="lazy" alt="A Wikipedia article about pipits open in the browser">
+    </div>
+    <div class="pair flip">
+      <div>
+        <h2>Just the article</h2>
+        <p>The reading view removes menus and clutter. Light is the standard look, dark is one switch away, and tabs can sit at the side.</p>
+      </div>
+      <img class="shot" src="reading.webp" width="1100" height="750" loading="lazy" alt="The same article in the reading view, in the dark theme with tabs at the side">
+    </div>
+    <div class="pair">
+      <div>
+        <h2>Passwords stay yours</h2>
+        <p>Saved passwords are encrypted on your computer behind one main password. They are filled in only when you ask, only on the right site, and they lock again after ten minutes.</p>
+      </div>
+      <img class="shot" src="passwords.webp" width="620" height="520" loading="lazy" alt="The list of saved passwords, each one hidden">
+    </div>
+    <div class="pair flip">
+      <div>
+        <h2>Bookmarks in their folders</h2>
+        <p>Import from Chrome, Firefox, Brave and others with your folders as you left them. History comes along too, and passwords from an exported file.</p>
+      </div>
+      <img class="shot" src="folders.webp" width="600" height="520" loading="lazy" alt="The bookmarks window, with folders for news, recipes, learning and travel">
+    </div>
+    <div class="grid" style="margin-top:72px">
+      <div><h3>Ad and tracker blocking</h3><p>Built in, with EasyList and EasyPrivacy. Turn it off for one site with the shield.</p></div>
+      <div><h3>Find anything</h3><p>Search your tabs, bookmarks and history, or any word on the page.</p></div>
+      <div><h3>Warns about unsafe pages</h3><p>Uses encrypted connections, and stops forms that would send your data in the open.</p></div>
+      <div><h3>Private windows</h3><p>Everything from the window is forgotten when you close it, except files you save.</p></div>
+      <div><h3>Strong passwords</h3><p>Creates a new one for you when you sign up somewhere.</p></div>
+      <div><h3>No tracking by us</h3><p>No account, no usage reports and no advertising.</p></div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="steps">
+      <div>
+        <h2>Install</h2>
+        <p>Open the Terminal with Ctrl+Alt+T, paste these three lines and press Enter. Ubuntu asks for your password.</p>
+<pre id="commands">cd /tmp
+wget -O pipit-browser.deb https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb
+sudo apt install ./pipit-browser.deb</pre>
+        <button type="button" id="copy" hidden>Copy commands</button>
+      </div>
+      <div>
+        <h3>Then</h3>
+        <p>Open Pipit from your apps. To bring your bookmarks along, choose "Import from another browser" in its menu.</p>
+        <h3>Update or remove</h3>
+        <p>To update, run the same lines again. To remove it, run <code>sudo apt remove pipit-browser</code>.</p>
+        <h3>Other downloads</h3>
+        <p><a href="https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb">Installer file</a> or <a href="https://github.com/Namo1205/pipit-browser/releases">all versions and checksums</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="know">
+    <h2>Good to know</h2>
+    <div class="grid">
+      <div><h3>It is new</h3><p>Pipit is made by one person. Try it beside your current browser first.</p></div>
+      <div><h3>Ubuntu only</h3><p>Tested on Ubuntu 24.04. There is no version for Windows, Mac or phones.</p></div>
+      <div><h3>What is missing</h3><p>No extensions, no syncing between devices and no passkeys. Netflix and similar services do not play.</p></div>
+      <div><h3>Fake sites</h3><p>Pipit asks you to check the address before a first password, but has no list of known fake sites.</p></div>
+      <div><h3>Updates</h3><p>The part that draws pages, WebKitGTK, is updated with Ubuntu. Pipit itself does not update on its own yet.</p></div>
+      <div><h3>Your main password</h3><p>Nobody can recover it if you forget it, so keep it somewhere safe.</p></div>
+    </div>
+    <p style="margin-top:32px">Something broken? <a href="https://github.com/Namo1205/pipit-browser/issues">Report it here</a>. Please leave out passwords and private addresses.</p>
+  </section>
+</main>
+<footer>
+  <p class="muted">Pipit is free software under the <a href="https://github.com/Namo1205/pipit-browser/blob/main/LICENSE">GNU GPL 3</a> or later. Ad filters by <a href="https://easylist.to/">the EasyList authors</a>, CC BY-SA 3.0. The pictures show <a href="https://en.wikipedia.org/wiki/Pipit">Wikipedia's article on pipits</a>, CC BY-SA 4.0, with photos by its contributors.</p>
+</footer>
+<script>
+const copy = document.getElementById('copy');
+if (navigator.clipboard) {
+  copy.hidden = false;
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById('commands').textContent);
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Select the text to copy it';
+    }
+    setTimeout(() => copy.textContent = 'Copy commands', 3000);
+  });
+}
+</script>
+</body>
+</html>

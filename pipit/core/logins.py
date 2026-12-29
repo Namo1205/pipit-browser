@@ -1,0 +1,77 @@
+"""Rules for saved logins: which site they belong to, and reading exports."""
+
+import csv
+import io
+import secrets
+import string
+from typing import NamedTuple
+from urllib.parse import urlsplit
+
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+_SYMBOLS = "-_.!@#%+="
+_AMBIGUOUS = "Il1O0"
+LENGTH = 20
+
+
+class Key(NamedTuple):
+    origin: str
+    username: str
+
+
+def origin_of(uri):
+    """`https://host[:port]`, or "" where passwords are neither saved nor filled.
+
+    Only encrypted sites count, and this computer itself for developers.
+    """
+    try:
+        parts = urlsplit(uri)
+        host, port = (parts.hostname or "").rstrip("."), parts.port
+        if not host.isascii():
+            host = host.encode("idna").decode()
+    except ValueError:  # Includes UnicodeError.
+        return ""
+    if not host or parts.scheme != "https" and not (
+            parts.scheme == "http" and host in _LOOPBACK):
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    usual = 443 if parts.scheme == "https" else 80
+    return f"{parts.scheme}://{host}" + (f":{port}" if port and port != usual else "")
+
+
+def new_password(length=LENGTH):
+    """A random password with every kind of character sites ask for."""
+    kinds = [[c for c in kind if c not in _AMBIGUOUS] for kind in (
+        string.ascii_lowercase, string.ascii_uppercase, string.digits, _SYMBOLS)]
+    everything = [c for kind in kinds for c in kind]
+    while True:
+        password = "".join(secrets.choice(everything) for _ in range(length))
+        if all(any(c in kind for c in password) for kind in kinds):
+            return password
+
+
+def read_export(text):
+    """Read the CSV file other browsers export: ({Key: password}, skipped).
+
+    Raises ValueError if it is some other file.
+    """
+    rows = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""))
+    try:
+        names = [name.strip().lower() for name in next(rows, [])]
+        columns = [names.index(name) for name in ("url", "username", "password")]
+        found, skipped = {}, 0
+        for row in rows:
+            if not row:
+                continue
+            url, username, password = (
+                row[c] if c < len(row) else "" for c in columns)
+            origin = origin_of(url)
+            if not origin and url.lower().startswith("http://"):
+                origin = origin_of("https" + url[4:])  # Only ever filled when encrypted.
+            if origin and password:
+                found[Key(origin, username)] = password
+            else:
+                skipped += 1
+        return found, skipped
+    except (ValueError, csv.Error):
+        raise ValueError("This is not a password file exported by a browser.") from None

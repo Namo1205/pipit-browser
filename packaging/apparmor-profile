@@ -1,0 +1,11 @@
+# Ubuntu blocks the page sandbox that WebKit needs unless an application is
+# named here. This profile grants that one permission and restricts nothing.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile pipit-browser /usr/bin/pipit-browser flags=(unconfined) {
+  userns,
+
+  include if exists <local/pipit-browser>
+}

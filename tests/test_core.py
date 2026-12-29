@@ -1,0 +1,423 @@
+import json
+import os
+import re
+import sqlite3
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+
+from pipit.core import (address, blockrules, bookmark_file, filenames, filterlist, logins,
+                       old_name, other_browsers, policy, storage)
+from pipit.core.bookmarks import Bookmarks, tree
+from pipit.core.history import History
+from pipit.core.settings import Settings
+
+SEARCH = "https://s.example/?q={query}"
+
+
+class OldNameTest(unittest.TestCase):
+    def test_data_moves_once(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": f"{home}/c",
+                                              "XDG_DATA_HOME": f"{home}/d"}):
+                (home / "c/lite").mkdir(parents=True)
+                (home / "d/lite").mkdir(parents=True)
+                (home / "c/lite/settings.json").write_text("mine")
+                (home / "d/lite/bookmarks.json").write_text("mine")
+                (home / "d/lite/other").write_text("not ours")
+                old_name.move()
+                self.assertEqual((home / "c/pipit/settings.json").read_text(), "mine")
+                self.assertEqual((home / "d/pipit/bookmarks.json").read_text(), "mine")
+                self.assertFalse((home / "c/lite").exists())
+                self.assertEqual([p.name for p in (home / "d/lite").iterdir()], ["other"])
+                (home / "c/lite").mkdir()
+                (home / "c/lite/settings.json").write_text("newer")
+                old_name.move()
+                self.assertEqual((home / "c/pipit/settings.json").read_text(), "mine")
+
+
+class LoginsTest(unittest.TestCase):
+    def test_origin(self):
+        for uri, expected in {
+            "https://Example.com/login?x=1": "https://example.com",
+            "https://example.com:443/": "https://example.com",
+            "https://example.com:8443/": "https://example.com:8443",
+            "https://user:pw@example.com/": "https://example.com",
+            "https://example.com.evil.net/": "https://example.com.evil.net",
+            "https://bücher.de/": "https://xn--bcher-kva.de",
+            "http://localhost:3000/a": "http://localhost:3000",
+            "http://example.com/": "", "http://192.168.1.1/": "", "file:///etc/passwd": "",
+            "about:blank": "", "": "", "https://": "", "https://a:bad/": "",
+        }.items():
+            self.assertEqual(logins.origin_of(uri), expected, uri)
+
+    def test_new_password(self):
+        made = {logins.new_password() for _ in range(200)}
+        self.assertEqual(len(made), 200)
+        for password in made:
+            self.assertEqual(len(password), 20)
+            for kind in ("[a-z]", "[A-Z]", "[0-9]", "[^a-zA-Z0-9]"):
+                self.assertRegex(password, kind)
+
+    def test_exports(self):
+        chrome = ('name,url,username,password,note\r\nA,https://a.com/login,me,"p,""w\n2",\r\n'
+                  "B,http://b.com/,you,x,\r\nC,android://x@app/,z,y,\r\nD,https://d.com,e,,\r\n")
+        found, skipped = logins.read_export(chrome)
+        self.assertEqual(found, {("https://a.com", "me"): 'p,"w\n2', ("https://b.com", "you"): "x"})
+        self.assertEqual(skipped, 2)
+        firefox = ('\ufeff"url","username","password","httpRealm","guid"\n'
+                   '"https://a.com","","pässword",,"{1}"\n')
+        self.assertEqual(logins.read_export(firefox), ({("https://a.com", ""): "pässword"}, 0))
+        for text in ("", "hello", "a,b\n1,2", "url,username\nx,y"):
+            with self.assertRaises(ValueError):
+                logins.read_export(text)
+
+
+class OtherBrowsersTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        old = os.environ.get("XDG_CACHE_HOME")
+        os.environ["XDG_CACHE_HOME"] = str(self.home / "cache")
+        self.addCleanup(lambda: os.environ.pop("XDG_CACHE_HOME") if old is None
+                        else os.environ.__setitem__("XDG_CACHE_HOME", old))
+
+    def database(self, path, *statements):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        database = sqlite3.connect(path)
+        for statement in statements:
+            database.execute(statement)
+        database.commit()
+        self.addCleanup(database.close)
+        return database
+
+    def test_chrome(self):
+        profile = self.home / ".config/google-chrome/Default"
+        database = self.database(
+            profile / "History",
+            "CREATE TABLE urls (url, title, last_visit_time, hidden)",
+            "INSERT INTO urls VALUES ('https://a.com/', 'A', 13344473600000000, 0)",
+            "INSERT INTO urls VALUES ('https://hidden.com/', '', 13344473600000000, 1)")
+        database.execute("PRAGMA locking_mode = EXCLUSIVE")  # As a running Chrome does.
+        database.execute("BEGIN EXCLUSIVE")
+        (profile / "Bookmarks").write_text(json.dumps({"roots": {"bookmark_bar": {
+            "type": "folder", "children": [
+                {"type": "url", "name": "B", "url": "https://b.com/"},
+                {"type": "folder", "name": "Work", "children": [
+                    {"type": "url", "name": "", "url": "https://c.com/"},
+                    {"type": "url", "name": "X", "url": "javascript:alert(1)"}]}]},
+            "other": {"type": "folder", "children": [
+                {"type": "url", "name": "D", "url": "https://d.com/"}]}}}))
+        found = other_browsers.find(self.home)
+        self.assertEqual([p.name for p in found], ["Chrome"])
+        bookmarks, history = other_browsers.read(found[0])
+        self.assertEqual(bookmarks, [
+            {"url": "https://b.com/", "title": "B", "folder": []},
+            {"url": "https://c.com/", "title": "https://c.com/", "folder": ["Work"]},
+            {"url": "https://d.com/", "title": "D", "folder": ["Other bookmarks"]}])
+        self.assertEqual(history, [{"url": "https://a.com/", "title": "A", "time": 1700000000}])
+        self.assertEqual(list((self.home / "cache/pipit").iterdir()), [])  # No copy left.
+
+    def test_firefox(self):
+        profile = self.home / "snap/firefox/common/.mozilla/firefox/abc.default"
+        self.database(
+            profile / "places.sqlite", "PRAGMA journal_mode = WAL",
+            "CREATE TABLE moz_places (id, url, title, last_visit_date, hidden)",
+            "CREATE TABLE moz_bookmarks (id, type, fk, parent, position, title, guid)",
+            "INSERT INTO moz_places VALUES (1, 'https://a.com/', NULL, 1700000000000000, 0)",
+            "INSERT INTO moz_places VALUES (2, 'place:sort=8', 'x', NULL, 0)",
+            "INSERT INTO moz_bookmarks VALUES (1, 2, NULL, 0, 0, '', 'root________'),"
+            "(2, 2, NULL, 1, 0, 'menu', 'menu________'), (3, 2, NULL, 1, 1, '', 'toolbar_____'),"
+            "(4, 2, NULL, 1, 2, 'tags', 'tags________'), (5, 2, NULL, 3, 0, 'Work', 'x'),"
+            "(6, 1, 1, 5, 0, 'A', 'y'), (7, 1, 1, 4, 0, NULL, 'z'), (8, 1, 2, 2, 0, 'Recent', 'q')")
+        found = other_browsers.find(self.home)
+        self.assertEqual([p.name for p in found], ["Firefox"])
+        self.assertEqual(other_browsers.read(found[0]), (
+            [{"url": "https://a.com/", "title": "A", "folder": ["Work"]}],
+            [{"url": "https://a.com/", "title": "https://a.com/", "time": 1700000000}]))
+
+    def test_merged_history_keeps_order(self):
+        history = History(self.home / "h.json")
+        history.add("https://now.com/", "Now")
+        added = history.add_all([
+            {"url": "https://old.com/", "title": "Old", "time": 5},
+            {"url": "https://now.com/", "title": "Older", "time": 6},
+            {"url": "https://me:secret@x.com/", "title": "X", "time": 7}])
+        self.assertEqual(added, 1)
+        self.assertEqual([i["title"] for i in History(self.home / "h.json").recent()],
+                         ["Now", "Old"])
+
+
+class AddressTest(unittest.TestCase):
+    def check(self, text, expected):
+        self.assertEqual(address.resolve(text, SEARCH), expected, text)
+
+    def test_urls(self):
+        for text, expected in {
+            "https://example.com": "https://example.com",
+            "HTTP://example.com/a b": "HTTP://example.com/a%20b",
+            "example.com/path": "https://example.com/path",
+            " example.com ": "https://example.com",
+            "example.com?a=1": "https://example.com?a=1",
+            "bücher.de": "https://bücher.de",
+            "localhost:3000": "http://localhost:3000",
+            "localhost": "http://localhost",
+            "127.0.0.1:8000": "http://127.0.0.1:8000",
+            "[::1]:8000/x": "http://[::1]:8000/x",
+            "printer.local": "http://printer.local",
+            "myserver:8080": "http://myserver:8080",
+            "file:///home/x": "file:///home/x",
+            "about:blank": "about:blank",
+            "/etc/hostname": "file:///etc/hostname",
+        }.items():
+            self.check(text, expected)
+
+    def test_searches(self):
+        for text, query in {
+            "python": "python",
+            "python gtk tutorial": "python+gtk+tutorial",
+            "what is example.com": "what+is+example.com",
+            "3.14": "3.14",
+            "a & b": "a+%26+b",
+            "me@example.com": "me%40example.com",
+            "javascript:alert(1)": "javascript%3Aalert%281%29",
+            "data:text/html,hi": "data%3Atext%2Fhtml%2Chi",
+            "local": "local",
+        }.items():
+            self.check(text, "https://s.example/?q=" + query)
+
+    def test_empty(self):
+        self.check("   ", "")
+
+    def test_insecure(self):
+        self.assertTrue(address.is_insecure("http://example.com"))
+        self.assertFalse(address.is_insecure("https://example.com"))
+        self.assertFalse(address.is_insecure("http://localhost:3000"))
+
+    def test_encryption(self):
+        for uri in ("http://example.com/", "http://8.8.8.8/"):
+            self.assertTrue(address.needs_encryption(uri), uri)
+        for uri in ("https://example.com/", "http://192.168.1.1/", "http://nas/",
+                    "http://a.local/", "http://127.0.0.1:1/"):
+            self.assertFalse(address.needs_encryption(uri), uri)
+        self.assertEqual(address.encrypted("http://a.com:80/x?y=1#z"), "https://a.com/x?y=1#z")
+
+
+class FileTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+
+
+class StorageTest(FileTest):
+    def test_round_trip_is_private_and_versioned(self):
+        path = self.dir / "new" / "a.json"
+        self.assertTrue(storage.save(path, ["é"]))
+        self.assertEqual(storage.load(path, []), ["é"])
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(path.read_text())["version"], 1)
+        self.assertEqual(os.listdir(path.parent), ["a.json"])
+
+    def test_damaged_file_is_kept(self):
+        for content in ("{oops", "[]", '{"version": 1, "data": {}}'):
+            path = self.dir / "a.json"
+            path.write_text(content)
+            self.assertEqual(storage.load(path, []), [])
+            self.assertEqual((self.dir / "a.json.bak").read_text(), content)
+
+    def test_failed_save_reports_false(self):
+        (self.dir / "file").write_text("")
+        self.assertFalse(storage.save(self.dir / "file" / "a.json", []))
+
+
+class SettingsTest(FileTest):
+    def test_saved_and_validated(self):
+        path = self.dir / "s.json"
+        settings = Settings(path)
+        settings["search_engine"] = "Google"
+        settings.remember_site("a.com", {"javascript": False})
+        again = Settings(path)
+        self.assertIn("google", again.search_url)
+        self.assertEqual(again.site("a.com"), {"javascript": False})
+        storage.save(path, {"search_engine": "Nope", "suspend_minutes": -5,
+                            "block_ads": "yes", "sites": [1]})
+        bad = Settings(path)
+        self.assertEqual(bad["search_engine"], "DuckDuckGo")
+        self.assertEqual(bad["suspend_minutes"], 1)
+        self.assertIs(bad["block_ads"], True)
+
+
+class ListsTest(FileTest):
+    def test_bookmarks(self):
+        path = self.dir / "b.json"
+        marks = Bookmarks(path)
+        self.assertTrue(marks.toggle("https://a.com", "A"))
+        self.assertIn("https://a.com", Bookmarks(path))
+        self.assertFalse(marks.toggle("https://a.com", "A"))
+        self.assertEqual(Bookmarks(path).all(), [])
+
+    def test_bookmark_folders(self):
+        path = self.dir / "b.json"
+        storage.save(path, [{"url": "https://loose.com", "title": "Loose"},
+                            {"url": "https://a.com", "title": "A"},
+                            {"url": "https://bar.com", "title": "Bar"}])  # As saved by 1.4.0
+        marks = Bookmarks(path)
+        other = [{"url": "https://bar.com", "title": "Bar", "folder": []},
+                 {"url": "https://bar.com", "title": "Bar", "folder": ["Work"]},
+                 {"url": "https://a.com", "title": "A", "folder": ["Work", "Deep"]},
+                 {"url": "https://new.com", "title": "New", "folder": ["Work"]}]
+        self.assertEqual(marks.add_all(other), (2, 1))
+        self.assertEqual(marks.add_all(other), (0, 0))  # A second import changes nothing.
+        saved = Bookmarks(path)
+        self.assertEqual(saved.all(), marks.all())
+        self.assertEqual(saved.folders(), [["Work"], ["Work", "Deep"]])
+        self.assertEqual({i["url"]: i["folder"] for i in saved.all() if i["title"] != "Bar"}, {
+            "https://loose.com": [], "https://a.com": ["Work", "Deep"],
+            "https://new.com": ["Work"]})
+        top = tree(saved.all())
+        self.assertEqual([e[0] if isinstance(e, tuple) else e["title"] for e in top],
+                         ["Loose", "Work", "Bar"])
+        self.assertEqual([e[0] if isinstance(e, tuple) else e["title"]
+                          for e in tree(saved.all(), ("Work",))], ["Deep", "Bar", "New"])
+        saved.remove("https://bar.com", ["Work"])
+        self.assertIn("https://bar.com", saved)
+        saved.move(saved.all()[0], ["Work", "Deep"])
+        self.assertEqual(len(tree(saved.all(), ("Work", "Deep"))), 2)
+
+    def test_history(self):
+        path = self.dir / "h.json"
+        history = History(path, limit=3)
+        for name in "abcda":
+            history.add(f"https://{name}.com", name.upper())
+        history.add("file:///secret", "no")
+        history.add("https://me:secret@e.com/", "no")
+        history.flush()
+        again = History(path, limit=3)
+        self.assertEqual([i["title"] for i in again.recent()], ["A", "D", "C"])
+        self.assertEqual([i["title"] for i in again.recent("d.com")], ["D"])
+
+    def test_most_visited(self):
+        history = History(self.dir / "h.json")
+        for url in ("https://a.com/1", "https://www.b.com/x", "https://a.com/2", "https://b.com/",
+                    "https://www.b.com/x", "https://a.com/2", "https://duckduckgo.com/?q=1"):
+            history.add(url, "")
+        self.assertEqual(history.top(2), [{"name": "a.com", "url": "https://a.com/2"},
+                                          {"name": "b.com", "url": "https://www.b.com/x"}])
+
+
+class FilenameTest(FileTest):
+    def test_sanitise(self):
+        for name, expected in {
+            "../../etc/passwd": "passwd", "..\\x.exe": "x.exe", ".bashrc": "bashrc",
+            "": "download", "a\u202egpj.exe": "agpj.exe", "a\nb.txt": "ab.txt", "..": "download",
+        }.items():
+            self.assertEqual(filenames.sanitise(name), expected, repr(name))
+        self.assertLessEqual(len(filenames.sanitise("é" * 400 + ".pdf").encode()), 200)
+        self.assertTrue(filenames.sanitise("é" * 400 + ".pdf").endswith(".pdf"))
+
+    def test_unique(self):
+        (self.dir / "f.tar.gz").write_text("")
+        first = filenames.unique(self.dir, "f.tar.gz")
+        self.assertTrue(first.endswith("/f (1).tar.gz"))
+        self.assertTrue(filenames.unique(self.dir, "f.tar.gz", {first}).endswith("/f (2).tar.gz"))
+
+
+class BlockRulesTest(unittest.TestCase):
+    def test_parse_and_reduce(self):
+        text = "# c\n0.0.0.0 ads.x.com # y\n||track.net^\nsub.track.net\n0.0.0.0 0.0.0.0\n! z\nbad domain/\nlocalhost\n"
+        self.assertEqual(blockrules.reduce(blockrules.parse(text)), ["ads.x.com", "track.net"])
+
+    def test_pattern(self):
+        rule = json.loads(blockrules.to_json(["track.net"]))[0]["trigger"]["url-filter"]
+        for url in ("https://track.net/a", "http://a.b.track.net:80/"):
+            self.assertRegex(url, rule)
+        for url in ("https://nottrack.net/", "https://track.net.evil.com/", "https://a.com/track.net/"):
+            self.assertIsNone(re.search(rule, url), url)
+
+
+class FilterListTest(unittest.TestCase):
+    def rules(self, text):
+        rules = filterlist.Rules()
+        rules.add_list(text)
+        return rules.result()
+
+    def test_network(self):
+        rule, = self.rules("||ads.com^$third-party")
+        self.assertEqual(rule["trigger"]["load-type"], ["third-party"])
+        rule, = self.rules("/ad-*.js$script,domain=a.com|b.com")
+        self.assertEqual(rule["trigger"]["url-filter"], "/ad-.*\\.js")
+        self.assertEqual(rule["trigger"]["if-domain"], ["*a.com", "*b.com"])
+        self.assertEqual(self.rules("@@||good.com^$script")[0]["action"]["type"],
+                         "ignore-previous-rules")
+
+    def test_unsupported_is_skipped(self):
+        for line in ("! note", "||a.com^$csp=x", "/ad[0-9]+/", "a.com#?#div:-abp-has(b)",
+                     "##div:contains(Ad)", "*", "a.com##+js(x)"):
+            self.assertEqual(self.rules(line), [], line)
+
+    def test_hiding(self):
+        rules = self.rules("##.ad\n##.box\na.com#@#.box\nb.com##.promo\n")
+        actions = {r["action"]["selector"]: r["trigger"] for r in rules}
+        self.assertEqual(actions[".ad"], {"url-filter": ".*"})
+        self.assertEqual(actions[".box"]["unless-domain"], ["*a.com"])
+        self.assertEqual(actions[".promo"]["if-domain"], ["*b.com"])
+
+    def test_pages_themselves_are_never_blocked(self):
+        for rule in self.rules("/banner\n||x.com/ad^"):
+            types = rule["trigger"]["resource-type"]
+            self.assertTrue("document" not in types or
+                            rule["trigger"]["load-context"] == ["child-frame"])
+
+
+class BookmarkFileTest(unittest.TestCase):
+    def test_round_trip(self):
+        items = [{"url": "https://a.com/?x=1&y=2", "title": "A <b> & \"c\"", "folder": []},
+                 {"url": "https://b.com/", "title": "B", "folder": ["R&D <1>", "Deep"]},
+                 {"url": "https://c.com/", "title": "C", "folder": ["R&D <1>"]},
+                 {"url": "https://d.com/", "title": "D", "folder": []}]
+        self.assertEqual(bookmark_file.read(bookmark_file.write(items)), items)
+        self.assertEqual(bookmark_file.read("<a href='javascript:x'>no</a>"), [])
+        chrome = """<TITLE>Bookmarks</TITLE><H1>Bookmarks</H1><DL><p>
+            <DT><H3 ADD_DATE="1" PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3><DL><p>
+                <DT><A HREF="https://a.com/">A</A>
+                <DT><H3>Work</H3><DL><p><DT><A HREF="https://b.com/">B</A></DL><p></DL><p>
+            <DT><H3>Other</H3><DL><p><DT><A HREF="https://c.com/">C</A></DL><p></DL><p>"""
+        self.assertEqual([(i["title"], i["folder"]) for i in bookmark_file.read(chrome)],
+                         [("A", []), ("B", ["Work"]), ("C", ["Other"])])
+
+
+class PolicyTest(unittest.TestCase):
+    tabs = [("old", 0, True), ("busy", 0, False), ("newer", 50, True)]
+
+    def test_timer(self):
+        self.assertEqual(policy.choose(self.tabs, 100, 100, False), ["old"])
+        self.assertEqual(policy.choose(self.tabs, 100, 40, False), ["old", "newer"])
+        self.assertEqual(policy.choose(self.tabs, 1000, None, False), [])
+
+    def test_keep(self):
+        tabs = [(n, n, n != 1) for n in range(5)]
+        self.assertEqual(policy.choose(tabs, 100, None, False, keep=2), [0, 2, 3])
+        self.assertEqual(policy.choose(tabs, 62, None, False, keep=2), [0, 2])
+        self.assertEqual(policy.choose(tabs, 100, None, False, keep=5), [])
+
+    def test_low_memory(self):
+        self.assertEqual(policy.choose(self.tabs, 60, None, True), ["old"])
+        self.assertEqual(policy.choose(self.tabs, 10, None, True), [])
+        self.assertTrue(policy.memory_is_low("MemTotal: 100 kB\nMemAvailable: 5 kB"))
+        self.assertFalse(policy.memory_is_low("MemTotal: 100 kB\nMemAvailable: 50 kB"))
+        self.assertFalse(policy.memory_is_low(""))
+
+
+class LayeringTest(unittest.TestCase):
+    def test_core_has_no_gtk(self):
+        for path in (Path(__file__).parent.parent / "pipit" / "core").glob("*.py"):
+            self.assertNotRegex(path.read_text(), r"(?m)^\s*(from|import) gi\b", path.name)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Pipit
+GenericName=Web Browser
+Comment=Browse the web with little memory
+Exec=pipit-browser %U
+Icon=io.github.Namo1205.Pipit
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.Namo1205.Pipit
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
