@@ -62,8 +62,8 @@ class Preferences(Gtk.Window):
 
         self._heading("Privacy")
         self._switch("Stay signed in everywhere", "stay_signed_in",
-                     "Off is safer: logins end when Pipit closes, except on sites you choose "
-                     "with the shield beside the address. Needs a restart.")
+                     "As in other browsers. If off, Pipit asks when you sign in to a site, and "
+                     "all other logins end when it closes.")
         self._switch("Offer to save passwords", "offer_passwords",
                      "Pipit asks each time. Saved ones are under Passwords in the menu.")
         self._result(on_clear, "Clear data",

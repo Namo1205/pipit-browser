@@ -4,6 +4,7 @@ Run with tests/run.sh, which gives it a private profile. Tests that press keys
 or click need a virtual display and xdotool; they are skipped otherwise.
 """
 
+import gc
 import gzip
 import os
 import shutil
@@ -66,7 +67,7 @@ PAGES = {
     "/article": "<title>Story</title><nav>Menu words</nav><h1>Headline</h1><div>"
                 + "<p onclick=x()>This sentence is about as long as a normal one and has <a href=/two>a link</a>. " * 40
                 + "<script>1</script></div>",
-    "/signin": "<title>Signin</title><form action=/two><input name=user autofocus>"
+    "/signin": "<title>Signin</title><form method=post action=/two><input name=user autofocus>"
                "<input name=pass type=password><button>Go</button></form>",
     "/signup": "<title>Signup</title><form action=/two><input name=email value=new@x.org>"
                "<input type=password autocomplete=new-password><input type=password></form>",
@@ -74,6 +75,8 @@ PAGES = {
             "<button type=button onclick='setTimeout(()=>f.remove(),300)'>Go</button></div>",
     "/framed": "<title>Framed</title><iframe src=/signin width=600 height=300></iframe>",
     "/login-cookie": "<title>Login-cookie</title>hello",
+    "/kept": "<title>New</title><script src=/kept.js></script>",
+    "/kept.js": "if(localStorage.me)document.title='Known';localStorage.me=1",
     "/where": "<title>Asking</title><script>navigator.geolocation.getCurrentPosition("
               "()=>document.title='Given',()=>document.title='Denied')</script>",
 }
@@ -88,6 +91,10 @@ over_bad_connection = []
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.do_GET()
 
     def do_GET(self):
         requests.append(self.path)
@@ -124,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
         body = PAGES.get(path)
         self.send_response(200 if body else 404)
         self.send_header("Content-Type", "text/html")
+        if path.startswith("/kept"):
+            self.send_header("Cache-Control", "max-age=600")
+            self.send_header("Set-Cookie", "kept=topsecret; Max-Age=9999")
         if path == "/login-cookie":
             self.send_header("Set-Cookie", "session=me; HttpOnly; SameSite=Lax")
             self.send_header("Set-Cookie", "long=lasting; Max-Age=9999")
@@ -192,6 +202,8 @@ class BrowserTest(unittest.TestCase):
         for window in list(Gtk.Window.list_toplevels()):
             if window is not self.window:
                 window.close()  # Dialogs left by an earlier test.
+        self.window._stay_bar._domain = ""
+        self.window._stay_bar.update()
         self.window.present()
         spin(0.3)
         requests.clear()
@@ -795,9 +807,8 @@ class BrowserTest(unittest.TestCase):
             return dict(cookies)["/one"] if path == "/one" else ""
 
         def reopen():
-            self.app.front.close()
-            self.wait(lambda: not self.me.windows and self.me._engine is None, "end")
-            self.app.open_window(self.me)
+            self.reopen()
+            self.assertIsNone(self.me._engine)
 
         self.addCleanup(self.me.settings.forget_all_sites)
         visit("/login-cookie")
@@ -817,6 +828,90 @@ class BrowserTest(unittest.TestCase):
         reopen()
         self.assertEqual(visit("/one"), "")
         self.assertFalse(file.exists())
+
+    def reopen(self):
+        """Close the last window of the profile, which ends its logins, and open one."""
+        self.app.front.close()
+        self.wait(lambda: not self.me.windows, "end")
+        spin(0.3)
+        gc.collect()  # WebKit crashed here if objects went in the wrong order.
+        spin(0.2)
+        self.app.open_window(self.me)
+
+    def test_page_files_last_until_closing(self):
+        from pipit.web import engine
+        folders = [PROFILE / kind / "pipit" / "webkit" for kind in ("cache", "data")]
+        self.open("/kept", "New")
+        self.open("/one")
+        spin(1.5)  # WebKit writes its cache after a while.
+        self.window.open_tab()
+        self.tabs.close(self.first)  # With its web process and what that remembers.
+        self.open("/kept", "Known", self.tabs.current)
+        self.assertEqual(requests.count("/kept.js"), 1)
+        self.assertTrue(all(folder.exists() for folder in folders))
+        self.reopen()
+        self.wait(lambda: not engine._in_use, "old engine to go")
+        spin(0.5)
+        self.assertFalse([folder for folder in folders if folder.exists()])
+        self.open("/one", tab=self.app.front.tabs.current)
+        self.assertEqual(dict(cookies)["/one"], "")
+        self.open("/kept", "New", self.app.front.tabs.current)
+
+    def test_asks_to_stay_signed_in(self):
+        self.addCleanup(self.reopen)
+        self.addCleanup(self.me.settings.forget_all_sites)
+        self.addCleanup(self.me.settings.__setitem__, "stay_signed_in", False)
+
+        def sign_in():
+            window = self.app.front
+            tab = self.open("/signin", tab=window.tabs.current)
+            tab.view.evaluate_javascript(
+                "const f=document.forms[0];f.user.value='ann';f.pass.value='x';f.requestSubmit()",
+                -1, None, None, None, None)
+            self.wait(lambda: window.logins.bar.get_visible(), "offer to save")
+            self.assertFalse(window._stay_bar.get_visible())  # One question at a time
+            window.logins.forget()
+            return window._stay_bar
+
+        def press(bar, text):
+            button = bar.get_first_child()
+            while not isinstance(button, Gtk.Button) or button.get_label() != text:
+                button = button.get_next_sibling()
+            button.emit("clicked")
+            self.assertFalse(bar.get_visible())
+
+        bar = sign_in()
+        self.assertTrue(bar.get_visible())
+        press(bar, "Sign out when I close")
+        self.assertFalse(sign_in().get_visible())  # Asked only once
+        self.me.settings.forget_all_sites()
+        press(sign_in(), "Stay signed in")
+        self.assertEqual(self.me.settings.signed_in_sites, {"127.0.0.1"})
+        self.me.settings.forget_all_sites()
+
+        press(sign_in(), "Stay on every site")
+        tab = self.app.front.tabs.current
+        self.open("/login-cookie", tab=tab)
+        self.open("/kept", "New", tab)
+        self.reopen()
+        self.open("/one", tab=self.app.front.tabs.current)
+        self.assertIn("long=lasting", dict(cookies)["/one"])
+        self.open("/kept", "Known", self.app.front.tabs.current)
+
+    def test_sign_in_page_without_a_password(self):
+        from pipit.core import logins
+        self.addCleanup(self.me.settings.forget_all_sites)
+        self.addCleanup(setattr, logins, "is_sign_in_host", logins.is_sign_in_host)
+        logins.is_sign_in_host = lambda host: host == "127.0.0.1"
+        other = self.base.replace("127.0.0.1", "localhost")
+        self.open("/one")
+        self.open(other + "/two", "Two")
+        self.assertFalse(self.window._stay_bar.get_visible())  # Nothing was typed
+        tab = self.open("/signin")
+        tab.edited = tab.login_field = True
+        self.open(other + "/two", "Two")
+        self.assertTrue(self.window._stay_bar.get_visible())
+        self.assertEqual(self.window._stay_bar._domain, "127.0.0.1")
 
     def test_command_line(self):
         def launch(*arguments):
@@ -1023,10 +1118,14 @@ class BrowserTest(unittest.TestCase):
         self.wait(tab._showing_error, "form warning")
 
     def test_logins_are_not_saved(self):
-        self.open("/one")
-        self.assertTrue(self.window.engine.session.is_ephemeral())
-        self.assertFalse((PROFILE / "data" / "pipit" / "cookies.sqlite").exists())
-        self.assertFalse((PROFILE / "data" / "pipit" / "webkit").exists())
+        self.open("/login-cookie")
+        spin(0.5)
+        self.assertFalse(list((PROFILE / "data" / "pipit").glob("*cookies*")))
+        self.window.open_private(self.base + "/one")
+        private = next(w for w in self.app.get_windows() if getattr(w, "private", False))
+        self.wait(lambda: private.tabs.current.title == "One", "private page")
+        self.assertTrue(private.engine.session.is_ephemeral())
+        private.close()
 
     # Saved passwords
 

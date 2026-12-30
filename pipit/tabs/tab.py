@@ -403,6 +403,10 @@ class Tab(GObject.Object):
             self.apply_choices(view.get_uri() or self.uri)
             if event == WebKit.LoadEvent.COMMITTED:
                 self.reading, self._reading_next = self._reading_next, False
+                left = address.host_of(self._origins[0])
+                if (self.edited and self.login_field and logins.is_sign_in_host(left)
+                        and address.host_of(view.get_uri() or "") != left):
+                    self.browser.signed_in(left)  # Perhaps without a password.
                 self.edited = self.password_notice = self.login_field = False
                 self._origins = (logins.origin_of(view.get_uri() or ""), self._origins[0])
                 self._upgraded = ""
@@ -513,6 +517,7 @@ class Tab(GObject.Object):
         if not message or not message["origin"] or message["origin"] not in self._origins:
             return
         if message["kind"] == "sent":
+            self.browser.signed_in(address.host_of(message["origin"]))
             self.browser.logins.typed(
                 logins.Key(message["origin"], message["username"].strip()), message["password"])
         elif not self.login_field:

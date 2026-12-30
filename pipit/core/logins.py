@@ -13,6 +13,15 @@ _AMBIGUOUS = "Il1O0"
 LENGTH = 20
 
 
+_SIGN_IN_NAMES = ("accounts", "account", "login", "signin", "auth", "sso", "id")
+
+
+def is_sign_in_host(host):
+    """Is this address only for signing in, as accounts.google.com is?"""
+    first, _, rest = host.partition(".")
+    return first in _SIGN_IN_NAMES and "." in rest
+
+
 class Key(NamedTuple):
     origin: str
     username: str

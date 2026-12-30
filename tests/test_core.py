@@ -297,6 +297,29 @@ class SettingsTest(FileTest):
         settings.stay_signed_in_on("b.com", True)
         settings.stay_signed_in_on("b.com", False)
         self.assertEqual(Settings(settings.path).signed_in_sites, {"a.com"})
+        settings.stay_signed_in_on("google.com", True)
+        self.assertIn("youtube.com", settings.signed_in_sites)
+        settings.stay_signed_in_on("google.com", False)
+        self.assertEqual(settings.signed_in_sites, {"a.com"})
+
+    def test_asking_to_stay_signed_in(self):
+        settings = Settings(self.dir / "s.json")
+        settings.stay_signed_in_on("a.com", True)
+        settings.sign_out_of("b.com")
+        again = Settings(settings.path)
+        self.assertEqual([again.asks_to_stay(d) for d in ("a.com", "b.com", "c.com", "")],
+                         [False, False, True, False])
+        again["stay_signed_in"] = True
+        self.assertFalse(again.asks_to_stay("c.com"))
+        again.forget_all_sites()
+        again["stay_signed_in"] = False
+        self.assertTrue(again.asks_to_stay("b.com"))
+
+    def test_sign_in_hosts(self):
+        for host in ("accounts.google.com", "login.live.com", "login.microsoftonline.com"):
+            self.assertTrue(logins.is_sign_in_host(host), host)
+        for host in ("www.google.com", "id.me", "login.com", "", "accountsgoogle.com"):
+            self.assertFalse(logins.is_sign_in_host(host), host)
 
 
 class CountTest(unittest.TestCase):

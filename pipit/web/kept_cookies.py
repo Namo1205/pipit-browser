@@ -1,7 +1,8 @@
-"""Keep the cookies of chosen sites when Pipit closes, and nothing else.
+"""Keep the cookies of chosen sites when Pipit closes, and no others.
 
-Used while "Stay signed in after closing" is off. The file is readable by the
-user only, but not encrypted, as in other browsers on Linux.
+While "Stay signed in everywhere" is on, WebKit writes all cookies itself, but
+only from the next start on. Until then they are kept here too. The file is
+readable by the user only, but not encrypted, as in other browsers on Linux.
 """
 
 import time
@@ -15,13 +16,25 @@ QUIT_SECONDS = 2
 
 
 class KeptCookies:
-    def __init__(self, manager, settings, path):
+    def __init__(self, manager, settings, path, stored):
+        """`stored`: WebKit writes the cookies of `manager` to disk itself."""
         self._manager, self._settings, self._path = manager, settings, path
+        self._stored = stored
         self._waiting = []  # Loads that wait until the cookies are back
         self._pending = 0
         self._timer = 0
         self._restore()
-        manager.connect("changed", lambda _m: self.changed())
+        self._handler = manager.connect("changed", lambda _m: self.changed())
+
+    @property
+    def _needed(self):
+        if self._settings["stay_signed_in"]:
+            return not self._stored
+        return bool(self._settings.signed_in_sites)
+
+    def _keeps(self, domain):
+        return (self._settings["stay_signed_in"]
+                or _site(domain) in self._settings.signed_in_sites)
 
     def when_ready(self, run):
         if self._pending:
@@ -30,10 +43,10 @@ class KeptCookies:
             run()
 
     def _restore(self):
-        now, sites = time.time(), self._settings.signed_in_sites
-        for item in storage.load(self._path, []) if sites else ():
+        now = time.time()
+        for item in storage.load(self._path, []):
             try:
-                if _site(item["domain"]) not in sites or 0 < item["expires"] <= now:
+                if not self._keeps(item["domain"]) or 0 < item["expires"] <= now:
                     continue
                 cookie = Soup.Cookie.new(item["name"], item["value"], item["domain"],
                                          item["path"], -1)
@@ -62,7 +75,7 @@ class KeptCookies:
 
     def changed(self):
         """Save soon. Cookies change in bursts."""
-        if not self._timer and (self._settings.signed_in_sites or self._path.exists()):
+        if not self._timer and (self._needed or self._path.exists()):
             self._timer = GLib.timeout_add_seconds(SAVE_SECONDS, self._on_timer)
 
     def _on_timer(self):
@@ -71,11 +84,12 @@ class KeptCookies:
         return GLib.SOURCE_REMOVE
 
     def save_now(self):
-        """For quitting: wait until a pending change is on disk."""
-        if not self._timer:
+        """For quitting: wait until the cookies are on disk."""
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+        elif not self._needed and not self._path.exists():
             return
-        GLib.source_remove(self._timer)
-        self._timer = 0
         finished = []
         self._save(lambda: finished.append(True))
         end = time.monotonic() + QUIT_SECONDS
@@ -83,9 +97,16 @@ class KeptCookies:
             if not GLib.MainContext.default().iteration(False):
                 time.sleep(0.005)
 
+    def stop(self):
+        """Let go of the manager. WebKit crashes if it outlives its session."""
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+        self._manager.disconnect(self._handler)
+        self._manager = None
+
     def _save(self, done):
-        sites = self._settings.signed_in_sites
-        if not sites:
+        if not self._needed:
             self._path.unlink(missing_ok=True)
             done()
             return
@@ -97,7 +118,7 @@ class KeptCookies:
                 print(f"pipit: could not read the cookies: {error.message}")
             else:
                 storage.save(self._path, [_describe(cookie) for cookie in cookies
-                                          if _site(cookie.get_domain()) in sites])
+                                          if self._keeps(cookie.get_domain())])
             done()
 
         self._manager.get_all_cookies(None, loaded)

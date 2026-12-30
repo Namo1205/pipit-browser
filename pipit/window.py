@@ -18,6 +18,7 @@ from .ui.logins import Logins
 from .ui.password_notice import PasswordNotice
 from .ui.profiles import ProfileButton
 from .ui.toolbar import Toolbar
+from .ui.stay_bar import StayBar
 from .ui.update_bar import UpdateBar
 from .web import hardening
 
@@ -91,6 +92,8 @@ class Window(Gtk.ApplicationWindow):
         content.append(self._notice)
         self.logins = Logins(self, profile.vault, self.toolbar.key)
         content.append(self.logins.bar)
+        self._stay_bar = StayBar(self, self.logins.bar)
+        content.append(self._stay_bar)
         self._find_bar = FindBar(self._find, self._find_step, self._find_closed)
         self._find_controller = None
         self._bookmarks_bar = BookmarksBar(self, self._show_bookmarks)
@@ -492,6 +495,10 @@ class Window(Gtk.ApplicationWindow):
         self.settings.stay_signed_in_on(hardening.base_domain(host), on)
         self.engine.cookies_wanted_changed()
 
+    def signed_in(self, host):
+        """The user has just signed in on a page of `host`, as far as can be told."""
+        self._stay_bar.ask(hardening.base_domain(host))
+
     def _leave_page(self):
         tab = self.tabs.current
         if tab.can_go_back:
@@ -566,6 +573,7 @@ class Window(Gtk.ApplicationWindow):
         warn = tab.password_notice and (
             insecure or not self.settings.knows_password_site(domain))
         self.logins.update(tab)
+        self._stay_bar.update()
         self._notice.show_for(domain if warn else "", insecure)
         self._actions["back"].set_enabled(tab.can_go_back)
         self._actions["forward"].set_enabled(tab.can_go_forward)
@@ -627,6 +635,7 @@ class Window(Gtk.ApplicationWindow):
             tab.close()
         if self._engine:
             self._engine.downloads.disconnect(self._added)
+            self._engine = None  # The profile ends it after the last window.
         return False
 
     def force_close(self):

@@ -30,8 +30,8 @@ FEATURES = (
         ("Private window", "Forgets everything when closed.", "Ctrl+Shift+N"),
         ("Clear everything", "Closes all tabs and deletes history and logins.",
          "Ctrl+Shift+Delete"),
-        ("Stay signed in on a site", "Press the shield and turn it on. Elsewhere, logins end "
-         "when Pipit closes.", ""),
+        ("Stay signed in", "Pipit asks when you sign in to a site. The shield changes it "
+         "later. Other logins end when Pipit closes.", ""),
         ("Saved passwords", "Encrypted, and filled in only when you press the key.",
          "Ctrl+Shift+L"),
         ("Strong passwords", "Press the key in a sign-up form to create one.", ""),

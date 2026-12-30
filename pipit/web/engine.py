@@ -14,9 +14,11 @@ from .downloads import Downloads
 from .kept_cookies import KeptCookies
 
 WEB_PROCESS_LIMIT_MB = 600
+_in_use = set()  # Data folders of engines that still exist
 
 
-def _delete_saved_logins(data, cache):
+def delete_saved_logins(data, cache):
+    """Page files go too: they contain cookies and addresses."""
     for folder in (data / "webkit", cache / "webkit"):
         shutil.rmtree(folder, ignore_errors=True)
     for file in data.glob("cookies.sqlite*"):
@@ -45,17 +47,22 @@ class Engine:
             self.context.set_spell_checking_languages(languages)
             self.context.set_spell_checking_enabled(True)
 
-        if settings["stay_signed_in"] and not private:
-            self.session = WebKit.NetworkSession.new(str(data / "webkit"), str(cache / "webkit"))
-            self.session.get_cookie_manager().set_persistent_storage(
-                str(data / "cookies.sqlite"), WebKit.CookiePersistentStorage.SQLITE)
-        else:
-            # Logins live in memory only and end when Pipit closes.
+        # Files on disk let a page open faster in the next tab, even if they are
+        # deleted on closing. Two engines must not write the same files.
+        if private or data in _in_use:
             self.session = WebKit.NetworkSession.new_ephemeral()
-            if not private:
-                _delete_saved_logins(data, cache)
-                self._cookies = KeptCookies(self.session.get_cookie_manager(), settings,
-                                            data / "kept-cookies.json")
+        else:
+            if not settings["stay_signed_in"]:
+                delete_saved_logins(data, cache)
+            self.session = WebKit.NetworkSession.new(str(data / "webkit"), str(cache / "webkit"))
+            _in_use.add(data)
+            self.session.weak_ref(_in_use.discard, data)
+        if not private:
+            cookies, stored = self.session.get_cookie_manager(), settings["stay_signed_in"]
+            if stored:
+                cookies.set_persistent_storage(str(data / "cookies.sqlite"),
+                                               WebKit.CookiePersistentStorage.SQLITE)
+            self._cookies = KeptCookies(cookies, settings, data / "kept-cookies.json", stored)
         self.session.set_itp_enabled(True)
         self.session.set_persistent_credential_storage_enabled(False)
         self.session.get_website_data_manager().set_favicons_enabled(True)
@@ -78,6 +85,12 @@ class Engine:
     def save_cookies_now(self):
         if self._cookies:
             self._cookies.save_now()
+
+    def end(self):
+        """Call before dropping the engine."""
+        if self._cookies:
+            self._cookies.stop()
+            self._cookies = None
 
     def clear_data(self, done):
         """Delete cookies, cache and site storage, then call `done(ok)`."""

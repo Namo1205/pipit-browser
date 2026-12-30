@@ -38,6 +38,9 @@ DEFAULTS = {
 # These concern the whole program, so every profile uses those of the first one.
 SHARED = ("low_memory_graphics", "blocklist_url", "update_filters", "dark_theme", "check_updates")
 
+# Signing in to one of these also signs in to the others.
+SAME_LOGIN = {"google.com": ("youtube.com",)}
+
 SITE_KEYS = ("images", "javascript", "blocking")
 
 
@@ -65,6 +68,7 @@ class Settings:
         self._password_sites = _texts(stored.get("password_sites"))
         self._never_save = _texts(stored.get("never_save_passwords"))
         self._signed_in = _texts(stored.get("signed_in_sites"))
+        self._sign_out = _texts(stored.get("sign_out_sites"))
         self._sites = {}
         for host, choices in (sites.items() if isinstance(sites, dict) else ()):
             if isinstance(choices, dict):
@@ -124,12 +128,24 @@ class Settings:
         return frozenset(self._signed_in)
 
     def stay_signed_in_on(self, domain, stay):
-        (self._signed_in.add if stay else self._signed_in.discard)(domain)
+        for name in (domain, *SAME_LOGIN.get(domain, ())):
+            (self._signed_in.add if stay else self._signed_in.discard)(name)
+        self.save()
+
+    def asks_to_stay(self, domain):
+        """Should Pipit ask whether to stay signed in here?"""
+        return bool(domain) and not (self["stay_signed_in"] or domain in self._signed_in
+                                     or domain in self._sign_out)
+
+    def sign_out_of(self, domain):
+        """The user does not want to stay signed in here. Do not ask again."""
+        self._sign_out.add(domain)
         self.save()
 
     def forget_all_sites(self):
         self._sites.clear()
         self._signed_in.clear()
+        self._sign_out.clear()
         self._password_sites.clear()
         self._never_save.clear()
         self.save()
@@ -144,5 +160,6 @@ class Settings:
         return storage.save(self.path, {
             **self._values, "sites": self._sites,
             "signed_in_sites": sorted(self._signed_in),
+            "sign_out_sites": sorted(self._sign_out),
             "password_sites": sorted(self._password_sites),
             "never_save_passwords": sorted(self._never_save)})

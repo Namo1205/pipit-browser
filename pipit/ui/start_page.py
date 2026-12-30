@@ -13,8 +13,8 @@ TIPS = (
      "press the shield beside its address."),
     ("Tabs go to sleep", "Tabs you are not using give their memory back, "
      "and wake when you select them."),
-    ("Logins stay private", "You are signed out when Pipit closes. Press the shield "
-     "to stay signed in on a site."),
+    ("Logins stay private", "Pipit asks before it keeps you signed in to a site. Other logins end "
+     "when it closes."),
 )
 PRIVATE_TIPS = (
     ("Nothing is remembered", "Pages, searches and logins from this window "

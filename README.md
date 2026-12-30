@@ -56,7 +56,7 @@ The same list is in the app: menu, then "What Pipit can do" (F1). Pipit uses a l
 | Ad blocking | Always on. Press the shield to turn it off for one site. |  |
 | Private window | Forgets everything when closed. | Ctrl+Shift+N |
 | Clear everything | Closes all tabs and deletes history and logins. | Ctrl+Shift+Delete |
-| Stay signed in on a site | Press the shield and turn it on. Elsewhere, logins end when Pipit closes. |  |
+| Stay signed in | Pipit asks when you sign in to a site. The shield changes it later. Other logins end when Pipit closes. |  |
 | Saved passwords | Encrypted, and filled in only when you press the key. | Ctrl+Shift+L |
 | Strong passwords | Press the key in a sign-up form to create one. |  |
 | Password check | Asks you to check the address before a first password. |  |
@@ -84,9 +84,9 @@ Also: Ctrl+, opens Settings, Ctrl+W closes a tab, Ctrl+Tab and Ctrl+1 to Ctrl+9 
 | `~/.local/share/pipit/` | Bookmarks, history, site icons, cookies, site storage, downloaded ad filters |
 | `profiles/` inside each of these folders | The same for every further profile |
 | `~/.local/share/keyrings/Pipit_passwords*.keyring` | Saved passwords, encrypted, one file for each profile |
-| `~/.cache/pipit/` | Cache, compiled ad filters (about 60 MB) |
+| `~/.cache/pipit/` | Files of the pages you opened, compiled ad filters (about 60 MB) |
 
-Logins end when Pipit closes. To stay signed in on one site, press the shield beside its address; Pipit then keeps that site's cookies. "Stay signed in everywhere" in Settings keeps the cookies and storage of all sites. Neither is encrypted, as in other browsers on Linux.
+Logins end when Pipit closes, unless you choose to stay signed in. Pipit asks when you sign in to a site, and the shield beside the address changes it later; Pipit then keeps that site's cookies. While Pipit is open it stores files of the pages you visit on the disk, so that they open faster in another tab. It deletes them when it closes, unless you stay signed in everywhere. "Stay signed in everywhere" in Settings keeps the cookies and storage of all sites. Neither is encrypted, as in other browsers on Linux.
 
 Profiles keep data apart, but they are not a lock: anyone using your computer account can open every profile. Only the saved passwords are protected, by a main password for each profile.
 

@@ -74,9 +74,11 @@ class Profile:
         self.keep_needed_icons()
         if self._engine:
             self._engine.save_cookies_now()
-            # Two engines must not write the same files, so one with files stays.
             if not self.settings["stay_signed_in"]:
+                from .web.engine import delete_saved_logins
+                self._engine.end()
                 self._engine = None
+                delete_saved_logins(self._data, paths.cache_dir(self.id))
 
     def keep_needed_icons(self):
         self.icons.keep_only({b["url"] for b in self.bookmarks.all()} | self.history.urls())
