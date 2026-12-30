@@ -13,6 +13,7 @@ from . import paths, storage
 COLOURS = 6  # Number of tints in style.css
 FIRST_KEYRING = "Pipit passwords"
 NAME_LENGTH = 30
+PLACES = (paths.config_dir, paths.data_dir, paths.cache_dir)
 
 
 def _clean(name):
@@ -88,12 +89,14 @@ class Profiles:
         self._items = [i for i in self._items if i["id"] != profile_id]
         self._removed.append(profile_id)
         self._save()
-        _delete_files(profile_id)
+        for place in PLACES:  # The empty folders go at the next start.
+            storage.delete_files(place(profile_id))
 
     def sweep(self):
         """At the start: delete what a removed profile still wrote while it closed."""
         for profile_id in self._removed:
-            _delete_files(profile_id)
+            for place in PLACES:
+                shutil.rmtree(place(profile_id), ignore_errors=True)
         if self._removed:
             self._removed = []
             self._save()
@@ -101,8 +104,3 @@ class Profiles:
     def _save(self):
         storage.save(self.path, {"profiles": self._items, "removed": self._removed,
                                  "last": self.last})
-
-
-def _delete_files(profile_id):
-    for place in (paths.config_dir, paths.data_dir, paths.cache_dir):
-        shutil.rmtree(place(profile_id), ignore_errors=True)

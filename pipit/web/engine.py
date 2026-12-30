@@ -9,18 +9,21 @@ import shutil
 
 from gi.repository import GLib, WebKit
 
-from ..core import paths
+from ..core import paths, storage
 from .downloads import Downloads
 from .kept_cookies import KeptCookies
 
 WEB_PROCESS_LIMIT_MB = 600
 _in_use = set()  # Data folders of engines that still exist
+_started = False  # Whether WebKit's network process may be running
 
 
 def delete_saved_logins(data, cache):
     """Page files go too: they contain cookies and addresses."""
     for folder in (data / "webkit", cache / "webkit"):
-        shutil.rmtree(folder, ignore_errors=True)
+        storage.delete_files(folder)
+        if not _started:
+            shutil.rmtree(folder, ignore_errors=True)
     for file in data.glob("cookies.sqlite*"):
         file.unlink(missing_ok=True)
 
@@ -28,6 +31,7 @@ def delete_saved_logins(data, cache):
 class Engine:
     def __init__(self, settings, blocker, data, cache, private=False):
         """`data` and `cache` are the profile's folders."""
+        global _started
         self.settings = settings
         paths.ensure(data)
         paths.ensure(cache)
@@ -57,6 +61,7 @@ class Engine:
             self.session = WebKit.NetworkSession.new(str(data / "webkit"), str(cache / "webkit"))
             _in_use.add(data)
             self.session.weak_ref(_in_use.discard, data)
+        _started = True
         if not private:
             cookies, stored = self.session.get_cookie_manager(), settings["stay_signed_in"]
             if stored:

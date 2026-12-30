@@ -55,3 +55,14 @@ def save(path, data):
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
         return False
+
+
+def delete_files(folder):
+    """Delete all files in `folder` but leave the folders. WebKit's network
+    process crashes if its cache folders go away while it runs."""
+    for parent, _folders, files in os.walk(folder):
+        for name in files:
+            try:
+                os.unlink(os.path.join(parent, name))
+            except OSError:
+                pass  # WebKit deletes files too.

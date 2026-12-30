@@ -371,8 +371,8 @@ class ProfilesTest(FileTest):
         again.remove(work["id"])
         self.assertEqual([p["name"] for p in again.all()], ["Me"])
         self.assertEqual(again.last, "")
-        self.assertFalse(folder.exists())
-        paths.ensure(folder)  # Written while it closed
+        self.assertEqual(list(folder.iterdir()), [])  # The folder goes at the next start.
+        (folder / "late.json").write_text("x")  # Written while it closed
         Profiles().sweep()
         self.assertFalse(folder.exists())
 

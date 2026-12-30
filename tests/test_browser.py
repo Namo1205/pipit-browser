@@ -852,10 +852,29 @@ class BrowserTest(unittest.TestCase):
         self.reopen()
         self.wait(lambda: not engine._in_use, "old engine to go")
         spin(0.5)
-        self.assertFalse([folder for folder in folders if folder.exists()])
+        self.assertEqual([f for folder in folders for f in folder.rglob("*") if f.is_file()], [])
         self.open("/one", tab=self.app.front.tabs.current)
         self.assertEqual(dict(cookies)["/one"], "")
         self.open("/kept", "New", self.app.front.tabs.current)
+
+    def test_ending_a_profile_leaves_other_windows_alone(self):
+        def network():
+            return subprocess.run(["pgrep", "-P", str(os.getpid()), "WebKitNetwork"],
+                                  capture_output=True, text=True).stdout.split()
+
+        private = self.app.open_window(self.me, private=True)
+        self.addCleanup(private.close)
+        self.open("/one", tab=private.tabs.current or private.open_tab())
+        before = network()
+        self.assertEqual(len(before), 1)
+        for _ in range(12):  # Deleting its folders crashed WebKit once in 4 times.
+            self.me.windows[0].present()
+            self.open("/one", tab=self.me.windows[0].tabs.current)
+            self.me.windows[0].close()
+            self.wait(lambda: not self.me.windows, "end")
+            spin(0.4)
+            self.app.open_window(self.me)
+            self.assertEqual(network(), before)
 
     def test_asks_to_stay_signed_in(self):
         self.addCleanup(self.reopen)
