@@ -1,143 +1,123 @@
-"""The row of tabs: open, close, switch and reorder."""
+"""The tabs of one window: open, close, switch, sort, group and split."""
 
 import time
+import weakref
 
-from gi.repository import Gdk, GObject, Gtk, Pango
+from gi.repository import GLib, GObject, Gtk
 
-from ..ui.tabs_panel import TabsPanel
-from ..ui.widgets import context_menu
-from .tab import SUSPENDED, Tab
+from ..core.tab_order import COLOURS, Group, Order
+from .tab import LIVE, Tab
 
-
-class TabLabel(Gtk.Box):
-    """Icon, title and buttons. `on_menu(tab, label)` runs on a right-click."""
-
-    def __init__(self, tab, on_close, on_menu):
-        super().__init__(spacing=6)
-        self._icon = Gtk.Image(pixel_size=16)
-        self._text = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, width_chars=14,
-                               max_width_chars=20, xalign=0)
-        self._sound = Gtk.Button(has_frame=False, visible=False, focus_on_click=False)
-        self._sound.add_css_class("tab-close")
-        self._sound.connect("clicked", lambda _button: tab.set_muted(not tab.muted))
-        self._close = Gtk.Button(icon_name="window-close-symbolic", has_frame=False,
-                                 tooltip_text="Close tab (Ctrl+W)", focus_on_click=False)
-        self._close.add_css_class("tab-close")
-        self._close.connect("clicked", lambda _button: on_close(tab))
-        for widget in (self._icon, self._text, self._sound, self._close):
-            self.append(widget)
-        middle = Gtk.GestureClick(button=2)
-        middle.connect("released", lambda *_: on_close(tab))
-        self.add_controller(middle)
-        right = Gtk.GestureClick(button=3)
-        right.connect("pressed", lambda *_: on_menu(tab, self))
-        self.add_controller(right)
-        self.update(tab)
-
-    def update(self, tab):
-        asleep = tab.state == SUSPENDED
-        if asleep:
-            self._icon.set_from_icon_name("weather-clear-night-symbolic")
-        elif tab.icon:
-            self._icon.set_from_paintable(tab.icon)
-        else:
-            self._icon.set_from_icon_name(
-                "web-browser-symbolic" if tab.uri else "tab-new-symbolic")
-        self._text.set_text(tab.title)
-        self._text.set_visible(not tab.pinned)
-        self._close.set_visible(not tab.pinned)
-        self._sound.set_visible(tab.playing or tab.muted)
-        self._sound.set_icon_name(
-            "audio-volume-muted-symbolic" if tab.muted else "audio-volume-high-symbolic")
-        self._sound.set_tooltip_text("Unmute tab" if tab.muted else "Mute tab")
-        self.set_tooltip_text(
-            tab.title + ("\nAsleep to save memory. Click to wake it." if asleep else ""))
-        (self.add_css_class if asleep else self.remove_css_class)("asleep")
+CLOSED_KEPT = 25
 
 
 class TabManager(GObject.Object):
+    """The strip and the list in ui/tab_views.py show what is in here."""
+
     __gsignals__ = {
         "current-changed": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),  # True: other tab
+        "tab-changed": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        "arranged": (GObject.SignalFlags.RUN_FIRST, None, ()),  # Tabs or groups came or moved
         "empty": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, browser):
         super().__init__()
-        self._browser = browser
-        self._tabs = {}  # page widget -> Tab
-        self._handlers = {}
+        self.browser = browser
+        self.order = Order()
         self.current = None
-        self._closed = []  # Snapshots, most recent last
-        self.widget = Gtk.Notebook(scrollable=True, show_border=False, vexpand=True,
-                                   focusable=False)
-        self.widget.connect("switch-page", self._on_switch)
-        self._panel = TabsPanel(self._describe, self._show, self.sleep_others)
-        add = Gtk.Button(icon_name="list-add-symbolic", has_frame=False, focus_on_click=False,
-                         tooltip_text="New tab (Ctrl+T)", action_name="win.new-tab")
-        buttons = Gtk.Box(spacing=2)
-        buttons.append(add)
-        buttons.append(self._panel)
-        self.widget.set_action_widget(buttons, Gtk.PackType.END)
+        self.chosen = set()  # Picked with Ctrl or Shift, for doing something with all of them
+        self.closed = []     # (snapshot, group), most recent last
+        self._handlers = {}
+        self._pairs = {}     # Tab -> the Gtk.Paned it shares with another one
+        self.widget = Gtk.Stack(hexpand=True, vexpand=True, hhomogeneous=False,
+                                vhomogeneous=False)
 
     def all(self):
-        return [self._tabs[self.widget.get_nth_page(i)]
-                for i in range(self.widget.get_n_pages())]
+        return list(self.order)
 
-    def open(self, uri="", background=False, after=None, view=None, asleep=None):
-        """`asleep` is a snapshot to open suspended, instead of `uri`."""
-        tab = Tab(self._browser)
-        position = -1
-        if after:
-            position = max(self.widget.page_num(after.widget) + 1, self._pinned_count())
-        self._insert(tab, position)
+    # Opening and closing
+
+    def open(self, uri="", background=False, after=None, view=None, asleep=None, group=None,
+             wait=False):
+        """`asleep` is a snapshot to open suspended, instead of `uri`. The first tab of a
+        window is shown even in the background, unless `wait` says that another follows."""
+        tab = Tab(self.browser)
+        if after and not background:
+            tab.opener = weakref.ref(after)
+        self._insert(tab, after)
+        if group:
+            self.order.join([tab], group)
         if view:
             tab.adopt(view, after)
         elif asleep:
             tab.sleep_at(*asleep)
         elif uri:
             tab.load(uri)
-        if not background:
-            self.widget.set_current_page(self.widget.page_num(tab.widget))
+        self.emit("arranged")
+        if not background or not (self.current or wait):
+            self.show(tab)
         return tab
 
-    def _insert(self, tab, position):
-        label = TabLabel(tab, self.close, self._open_menu)
-        self._tabs[tab.widget] = tab
-        self._handlers[tab.widget] = (tab.connect("changed", self._on_tab_changed, label),
-                                      tab.connect("close-requested", self.close))
-        self.widget.insert_page(tab.widget, label, position)
-        self.widget.set_tab_reorderable(tab.widget, True)
+    def _insert(self, tab, after=None):
+        self.order.add(tab, after)
+        self.widget.add_child(tab.widget)
+        focus = Gtk.EventControllerFocus()
+        focus.connect("enter", lambda _c: tab in self._pairs and self.show(tab))
+        tab.widget.add_controller(focus)
+        self._handlers[tab] = (focus, tab.connect("changed", self._on_tab_changed),
+                               tab.connect("close-requested", self.close))
 
     def _remove(self, tab):
+        self.unsplit(tab)
+        following = self._next(tab) if tab is self.current else None
+        self.order.remove(tab)
+        self.chosen.discard(tab)
+        self.widget.remove(tab.widget)
+        focus, *handlers = self._handlers.pop(tab)
+        tab.widget.remove_controller(focus)
+        for handler in handlers:
+            tab.disconnect(handler)
         if tab is self.current:
             self.current = None
-        self.widget.remove_page(self.widget.page_num(tab.widget))
-        del self._tabs[tab.widget]
-        for handler in self._handlers.pop(tab.widget):
-            tab.disconnect(handler)
-
-    def move_to(self, tab, other):
-        """Hand a tab, with its page as it is, to the manager of another window."""
-        self._remove(tab)
-        tab.browser, tab.pinned = other._browser, False
-        other._insert(tab, -1)
-        other.widget.set_current_page(-1)
-        if not self._tabs:
+            if following:
+                self.show(following)
+        self.emit("arranged")
+        if not self.order:
             self.emit("empty")
+
+    def _next(self, tab):
+        """The tab to show after this one: where it was opened from, or a neighbour."""
+        opener = tab.opener() if tab.opener else None
+        if opener in self.order:
+            return opener
+        shown = self.order.shown()
+        if tab in shown and len(shown) > 1:
+            place = shown.index(tab)
+            return shown[place + 1] if place + 1 < len(shown) else shown[place - 1]
+        return next((other for other in self.order if other is not tab), None)
 
     def close(self, tab):
-        if tab.widget not in self._tabs:
+        if tab not in self.order:
             return
         if tab.uri:
-            self._closed = self._closed[-9:] + [tab.snapshot()]
+            self.closed = self.closed[1 - CLOSED_KEPT:] + [(tab.snapshot(), tab.group)]
         self._remove(tab)
         tab.close()
-        if not self._tabs:
-            self.emit("empty")
 
-    def reopen(self):
-        if self._closed:
-            self.open(asleep=self._closed.pop())
+    def ask_close(self, tabs):
+        """Close tabs for the user. A page with unsaved work may ask first."""
+        for tab in list(tabs):
+            if tab.state == LIVE and tab.edited:
+                tab.view.try_close()
+            else:
+                self.close(tab)
+
+    def reopen(self, number=-1):
+        """The tab closed last, or another one of `closed`."""
+        if self.closed:
+            snapshot, group = self.closed.pop(number)
+            self.open(asleep=snapshot, group=group if group in self.order.groups() else None)
 
     def close_all(self):
         """Close every tab for good and leave one empty tab."""
@@ -145,81 +125,207 @@ class TabManager(GObject.Object):
         self.open()
         for tab in old:
             self.close(tab)
-        self._closed.clear()
+        self.closed.clear()
 
-    def set_vertical(self, vertical):
-        self.widget.set_tab_pos(Gtk.PositionType.LEFT if vertical else Gtk.PositionType.TOP)
+    def move_to(self, tab, other, before=None):
+        """Hand a tab, with its page as it is, to the manager of another window."""
+        self._remove(tab)
+        tab.browser, tab.pinned, tab.group = other.browser, False, None
+        other._insert(tab)
+        if before:
+            other.order.move(tab, before)
+        other.emit("arranged")
+        other.show(tab)
 
-    # Pinning, sleeping and the tab menu
+    # Switching
 
-    def _pinned_count(self):
-        return sum(tab.pinned for tab in self.all())
+    def show(self, tab):
+        if tab not in self.order or tab is self.current:
+            return
+        if tab.group and tab.group.folded:
+            tab.group.folded = False
+            self.emit("arranged")
+        now = time.monotonic()
+        for left in self.visible():
+            left.last_viewed = now
+        self.current = tab
+        self.chosen.clear()
+        for seen in self.visible():
+            seen.last_viewed = now
+            seen.wake()
+        pair = self._pairs.get(tab)
+        self.widget.set_visible_child(pair or tab.widget)
+        self._mark_front(pair)
+        self.emit("current-changed", True)
+
+    def visible(self):
+        """The current tab, and the one beside it in a split view."""
+        partner = self.partner(self.current)
+        return [tab for tab in (self.current, partner) if tab]
+
+    def select(self, number):
+        """Tabs 1 to 8 by position; 9 is the last one."""
+        shown = self.order.shown()
+        if number == 9 or number <= len(shown):
+            self.show(shown[-1 if number == 9 else number - 1])
+
+    def step(self, offset):
+        shown = self.order.shown()
+        if self.current in shown:
+            self.show(shown[(shown.index(self.current) + offset) % len(shown)])
+
+    def choose(self, tab, reach=False):
+        """Pick a tab, or with `reach` all from the current one to it, or let go of it."""
+        if reach:
+            shown = self.order.shown()
+            ends = sorted((shown.index(self.current), shown.index(tab)))
+            self.chosen = set(shown[ends[0]:ends[1] + 1])
+        else:
+            self.chosen = (self.chosen or {self.current}) ^ {tab}
+            self.chosen.add(self.current)
+        self.emit("arranged")
+
+    def meant(self, tab):
+        """All chosen tabs if this is one of them, or else only this one."""
+        return [t for t in self.order if t in self.chosen] if tab in self.chosen else [tab]
+
+    # Sorting, pinning and groups
+
+    def _arranged(self):
+        for tab, pair in list(self._pairs.items()):
+            partner = self.partner(tab)
+            if partner and abs(self.order.index(tab) - self.order.index(partner)) != 1:
+                self.unsplit(tab)
+        self.emit("arranged")
+
+    def move(self, tabs, before=None):
+        for tab in tabs:
+            self.order.move(tab, before)
+        self._arranged()
+
+    def shift(self, offset):
+        """Move the current tab one place to the left or right."""
+        tabs, place = self.all(), self.order.index(self.current) + offset
+        if 0 <= place < len(tabs):
+            after = place + 1 if offset > 0 else place
+            self.move([self.current], tabs[after] if after < len(tabs) else None)
+
+    def move_group(self, group, before=None):
+        self.order.move_group(group, before)
+        self._arranged()
 
     def pin(self, tab, pinned):
         """Pinned tabs are small, come first, and have no close button."""
-        tab.pinned = False
-        self.widget.reorder_child(tab.widget, self._pinned_count())
-        tab.pinned = pinned
-        tab.emit("changed")
+        self.order.pin(tab, pinned)
+        self._arranged()
+
+    def group(self, tabs, group=None):
+        """Put tabs in a group, by default a new one, and return it."""
+        if not group:
+            used = [g.colour for g in self.order.groups()]
+            group = Group(colour=min(range(COLOURS), key=lambda c: (used.count(c), c)))
+        self.order.join(tabs, group)
+        self._arranged()
+        return group
+
+    def leave_group(self, tabs):
+        for tab in reversed(tabs):  # Backwards, so that they stay in their order.
+            self.order.leave(tab)
+        self._arranged()
+
+    def fold(self, group, folded):
+        """Tabs of a folded group are hidden and, if they can, go to sleep."""
+        group.folded = folded
+        if folded:
+            if self.current in self.order.members(group):
+                shown = self.order.shown()
+                self.show(shown[0]) if shown else self.open()
+            for tab in self.order.members(group):
+                if tab.can_suspend():
+                    tab.suspend()
+        self._arranged()
+
+    # Two tabs side by side
+
+    def partner(self, tab):
+        pair = self._pairs.get(tab)
+        return next((t for t, p in self._pairs.items() if p is pair and t is not tab), None) \
+            if pair else None
+
+    def split(self, tab, other, first=False):
+        """Show `other` beside `tab`: to the right, or to the left if `first`."""
+        if tab is other or tab not in self.order or other not in self.order:
+            return
+        for one in (tab, other):
+            self.unsplit(one)
+            if one.pinned:
+                self.order.pin(one, False)
+        left, right = (other, tab) if first else (tab, other)
+        self.order.follow(other, tab)
+        if first:
+            self.order.follow(tab, other)
+        pair = Gtk.Paned(wide_handle=True, shrink_start_child=False, shrink_end_child=False,
+                         resize_start_child=True, resize_end_child=True)
+        for one in (left, right):
+            self.widget.remove(one.widget)
+            one.widget.set_size_request(240, -1)
+            self._pairs[one] = pair
+        pair.set_start_child(left.widget)
+        pair.set_end_child(right.widget)
+        self.widget.add_child(pair)
+        self.current = None
+        self.show(tab)
+        GLib.idle_add(lambda: pair.set_position(self.widget.get_width() // 2) and False)
+        self.emit("arranged")
+
+    def put_beside(self, tab, first=False):
+        """Show a tab at the right, or at the left if `first`, of the one seen before it."""
+        others = sorted((t for t in self.order if t is not tab), key=lambda t: -t.last_viewed)
+        if others:
+            self.split(others[0], tab, first)
+            self.show(tab)
+
+    def unsplit(self, tab):
+        """Each tab on its own again. The current one stays in front."""
+        pair = self._pairs.get(tab)
+        if not pair:
+            return
+        both = [t for t in self.order if self._pairs.get(t) is pair]
+        pair.set_start_child(None)
+        pair.set_end_child(None)
+        for one in both:
+            del self._pairs[one]
+            one.widget.set_size_request(-1, -1)
+            one.widget.remove_css_class("front-half")
+            self.widget.add_child(one.widget)
+        self.widget.remove(pair)
+        if self.current in both:
+            self.widget.set_visible_child(self.current.widget)
+        self.emit("arranged")
+
+    def swap(self, tab):
+        """Exchange the two sides of a split view."""
+        pair = self._pairs.get(tab)
+        if pair:
+            left, right = [t for t in self.order if self._pairs.get(t) is pair]
+            self.split(left, right, first=True)
+
+    def _mark_front(self, pair):
+        for tab, its_pair in self._pairs.items():
+            if its_pair is pair:
+                (tab.widget.add_css_class if tab is self.current
+                 else tab.widget.remove_css_class)("front-half")
+
+    # Sleep
 
     def sleep_others(self):
         """Suspend every background tab that can be. Returns how many."""
-        ready = [tab for tab in self.all() if tab is not self.current and tab.can_suspend()]
+        ready = [tab for tab in self.order if tab not in self.visible() and tab.can_suspend()]
         for tab in ready:
             tab.suspend()
         return len(ready)
 
-    def open_panel(self):
-        self._panel.popup()
-
-    def _describe(self):
-        return [(tab, tab.state == SUSPENDED, tab is self.current) for tab in self.all()]
-
-    def _show(self, tab):
-        if tab.widget in self._tabs:
-            self.widget.set_current_page(self.widget.page_num(tab.widget))
-
-    def _open_menu(self, tab, label):
-        others = [t for t in self.all() if t is not tab and not t.pinned]
-        entries = (
-            (("Reload", tab.reload, bool(tab.uri)),
-             ("Duplicate", lambda: self.open(asleep=tab.snapshot(), after=tab), bool(tab.uri)),
-             ("Move to a new window", lambda: self._browser.move_out(tab),
-              len(self._tabs) > 1 and not self._browser.private),
-             ("Unpin" if tab.pinned else "Pin", lambda: self.pin(tab, not tab.pinned), True),
-             ("Unmute" if tab.muted else "Mute", lambda: tab.set_muted(not tab.muted),
-              bool(tab.uri)),
-             ("Put to sleep", tab.suspend, tab is not self.current and tab.can_suspend())),
-            (("Reopen closed tab", self.reopen, bool(self._closed)),
-             ("Close other tabs", lambda: [self.close(t) for t in others], bool(others)),
-             ("Close tab", lambda: self.close(tab), True)))
-        found, bounds = label.compute_bounds(self.widget)
-        area = Gdk.Rectangle()
-        if found:
-            area.x, area.y = int(bounds.get_x()), int(bounds.get_y())
-            area.width, area.height = int(bounds.get_width()), int(bounds.get_height())
-        # At the notebook: a menu inside a tab label does not appear.
-        context_menu(self.widget, entries, area if found else None)
-
-    def select(self, number):
-        """Tabs 1 to 8 by position; 9 is the last one."""
-        count = self.widget.get_n_pages()
-        if number == 9 or number <= count:
-            self.widget.set_current_page(count - 1 if number == 9 else number - 1)
-
-    def step(self, offset):
-        count = self.widget.get_n_pages()
-        self.widget.set_current_page((self.widget.get_current_page() + offset) % count)
-
-    def _on_switch(self, _notebook, page, _number):
-        if self.current:
-            self.current.last_viewed = time.monotonic()
-        self.current = self._tabs[page]
-        self.current.last_viewed = time.monotonic()
-        self.current.wake()
-        self.emit("current-changed", True)
-
-    def _on_tab_changed(self, tab, label):
-        label.update(tab)
+    def _on_tab_changed(self, tab):
+        self.emit("tab-changed", tab)
         if tab is self.current:
             self.emit("current-changed", False)

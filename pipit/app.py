@@ -5,16 +5,22 @@ import signal
 
 from gi.repository import Gio, GLib, Gtk
 
-from . import APP_ID
-from .core import address
-from .core.profiles import Profiles
+from . import APP_ID, background, x11
+from .core import address, dangerous, memory, web_app
+from .core.profiles import GUEST, Profiles
+from .meter import Meter
 from .profile import Profile
+from .tabs import session
 from .ui import secret_clipboard, theme
-from .updates import Updates
+from .updates import Updates, is_installed
+from .web import helper
 from .web.blocker import Blocker
 from .window import Window
 
 SAVE_SECONDS = 10
+DANGERS_SECONDS = 3600  # Between looks whether the list of dangerous sites is old
+LAYOUT = ("vertical_tabs", "bookmarks_bar", "side_rail", "side_right", "home_button",
+          "toolbar_buttons")
 
 
 class App(Gtk.Application):
@@ -27,7 +33,11 @@ class App(Gtk.Application):
         self._used = {}  # Profiles opened since the start, by id
         self.settings = self.profile("").settings  # Of the first profile, with the shared ones
         self.updates = Updates(self.settings, self._show_update)
+        self.meter = None
+        self.limits_known = set()  # Sites whose limits the user has seen: see core/limits.py
         self.restart = False  # Start again after quitting, with the same tabs
+        self._tidier = None
+        self._notes = {}  # Notifications of pages that are shown: id -> (tab, notification)
 
     # Profiles and windows
 
@@ -42,27 +52,82 @@ class App(Gtk.Application):
     def front(self):
         """The normal window used most recently, or None."""
         used = self._used.get(self.profiles.last)
-        if used and used.windows:
-            return used.windows[0]
-        return next((p.windows[0] for p in self._used.values() if p.windows), None)
+        return used and used.front or next(
+            (p.front for p in self._used.values() if p.front), None)
+
+    def normal_window(self, profile):
+        """Bring one to the front, or open one without a tab."""
+        window = profile.front or self.open_window(profile, empty=True)
+        window.present()
+        return window
 
     def open_window(self, profile, private=False, empty=False):
         """`empty` leaves out the first tab, for the caller to add one."""
         window = Window(self, profile, private)
         if not private:
-            if not profile.windows:
-                profile.restore_tabs(window, "--reopen" in self._arguments)
-            profile.windows.append(window)
+            first = not profile.front
+            profile.windows.insert(0, window)
+            if first:
+                self._restore(profile, window)
         if not empty and not window.tabs.current:
             window.open_tab()
         window.present()
         return window
 
+    def open_web_app(self, profile, uri):
+        """A page kept as an app, in its own window. See ui/install_app.py."""
+        for window in profile.windows:
+            if window.web_app == uri:
+                window.present()
+                return
+        window = Window(self, profile, web_app=uri)
+        profile.windows.append(window)
+        window.tabs.open(uri)
+        identity = web_app.app_id(uri, profile.id)
+        window.set_title(web_app.name_of(identity) or address.host_of(uri))
+        window.present()
+        x11.set_class(window, identity)
+
+    def open_guest(self):
+        """A window that knows nothing of any profile and leaves nothing behind."""
+        self.profiles.forget_guest()
+        guest = Profile({"id": GUEST, "name": "Guest", "colour": 5, "keyring": ""},
+                        self._blocker, self.settings)
+        guest.guest = True
+        return self.open_window(guest, private=True)
+
+    def _restore(self, profile, window):
+        """The windows from last time, or else the pages to start with."""
+        windows, properly = profile.last_session()
+        if windows and (profile.settings["restore_tabs"] or "--reopen" in self._arguments):
+            self._reopen(profile, windows, window)
+            return
+        if windows and not properly:
+            profile.lost = windows
+        for number, text in enumerate(profile.settings["startup_pages"]):
+            uri = address.resolve(text, profile.settings.search_url)
+            tab = window.tabs.open(asleep=(uri, uri), background=True, wait=True)
+            if not number:
+                window.tabs.show(tab)
+
+    def _reopen(self, profile, windows, window=None):
+        for about in windows:
+            window = window or self.open_window(profile, empty=True)
+            session.restore(window.tabs, about)
+            window = None
+
+    def closed_window(self, profile):
+        return profile.closed_windows[-1] if profile.closed_windows else None
+
+    def reopen_window(self, profile):
+        if profile.closed_windows:
+            self._reopen(profile, [profile.closed_windows.pop()])
+
     def show_profile(self, profile_id):
         """Bring a profile to the front, opening it if needed."""
         profile = self.profile(profile_id)
-        if profile.windows:
-            profile.windows[0].present()
+        if profile.front:
+            profile.front.present()
         else:
             self.open_window(profile)
 
@@ -76,14 +141,16 @@ class App(Gtk.Application):
 
     def window_closing(self, window):
         """Called while its tabs are still there."""
-        profile = window.profile
-        if window in profile.windows:
-            profile.save_tabs()
-            profile.windows.remove(window)
+        if window in window.profile.windows:
+            window.profile.window_closed(window)
 
     def do_window_removed(self, window):
         Gtk.Application.do_window_removed(self, window)
-        if isinstance(window, Window) and not window.profile.windows:
+        if not isinstance(window, Window):
+            return
+        if window.profile.guest:
+            self.profiles.forget_guest()
+        elif not window.profile.windows:
             window.profile.close()
 
     def change_profile(self, profile_id, name, colour):
@@ -115,15 +182,92 @@ class App(Gtk.Application):
     def browser_windows(self):
         return [window for window in self.get_windows() if isinstance(window, Window)]
 
+    def page_loaded(self):
+        """WebKit may have left a process behind. See web/processes.py."""
+        if not self._tidier:
+            from .web.processes import Tidier
+            self._tidier = Tidier(
+                lambda: [view for window in self.browser_windows() for view in window.views()],
+                lambda: len({window.used_engine for window in self.browser_windows()} - {None}))
+        self._tidier.soon()
+
+    def sound_changed(self):
+        """A tab started or stopped to play."""
+        for window in self.browser_windows():
+            window.toolbar.sound.update()
+
+    # Notifications from pages
+
+    def show_notification(self, tab, notification):
+        """A click on it brings the tab to the front."""
+        key = f"page-{notification.get_id()}"
+        self._notes[key] = tab, notification
+        note = Gio.Notification.new(notification.get_title() or "Pipit")
+        # The site is always named, so that a page cannot pose as something else.
+        note.set_body("\n".join(filter(None, (
+            address.host_of(tab.uri), notification.get_body()))))
+        note.set_default_action_and_target("app.show-note", GLib.Variant("s", key))
+        self.send_notification(key, note)
+        notification.connect("closed", lambda _n: self._drop_note(key))
+
+    def _drop_note(self, key):
+        if self._notes.pop(key, None):
+            self.withdraw_notification(key)
+
+    def _show_note(self, _action, key):
+        tab, notification = self._notes.pop(key.get_string(), (None, None))
+        if tab and tab in tab.browser.tabs.order:
+            tab.browser.tabs.show(tab)
+            tab.browser.present()
+            notification.clicked()
+
+    def window_message(self, window):
+        """What the bar above the page should say about Pipit itself, or None."""
+        profile = window.profile
+        if not profile.lost or window.private:
+            return None
+        count = sum(len(about["tabs"]) for about in profile.lost)
+
+        def answer(again):
+            lost, profile.lost = profile.lost, []
+            if again:
+                empty = [tab for tab in window.tabs.all() if not tab.uri]
+                session.restore(window.tabs, lost[0])
+                for tab in empty:
+                    window.tabs.close(tab)
+                self._reopen(profile, lost[1:])
+            window.refresh()
+
+        return (f"Pipit was not closed properly last time. {count} "
+                f"{'tab was' if count == 1 else 'tabs were'} open.",
+                (("Forget them", lambda: answer(False)), ("Open again", lambda: answer(True))))
+
     # Settings and updates
 
     def setting_changed(self, key):
         """Settings that show at once."""
-        if key == "dark_theme":
-            theme.apply(self.settings[key])
-        elif key in ("vertical_tabs", "bookmarks_bar"):
+        if key in ("theme", "accent"):
+            theme.apply(self.settings["theme"], self.settings["accent"])
+        elif key in LAYOUT:
             for window in self.browser_windows():
                 window.apply_layout()
+        elif key == "warn_dangerous":
+            self._refresh_dangers()
+        elif key == "focus_outline":
+            self.scripts_changed()
+        elif key == "swipe_back":
+            for window in self.browser_windows():
+                for view in window.views():
+                    view.get_settings().set_enable_back_forward_navigation_gestures(
+                        window.settings[key])
+
+    def scripts_changed(self, profile=None):
+        """Pages that are open use them from their next load."""
+        from .web import view_factory
+        for window in self.browser_windows():
+            if profile in (None, window.profile) and window.used_engine:
+                for view in window.views():
+                    view_factory.dress(window.engine, view.get_user_content_manager())
 
     def bookmarks_changed(self, profile):
         for window in self.browser_windows():
@@ -141,6 +285,12 @@ class App(Gtk.Application):
 
         list_update.update(self.settings["blocklist_url"], fetched)
 
+    def _refresh_dangers(self):
+        """Once a day, in a process of its own. Only the installed program does this."""
+        if self.settings["warn_dangerous"] and is_installed() and dangerous.is_old():
+            helper.run("pipit.web.update_dangers")
+        return GLib.SOURCE_CONTINUE
+
     def _show_update(self):
         for window in self.browser_windows():
             window.show_update()
@@ -153,13 +303,31 @@ class App(Gtk.Application):
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
+        background.take_over_garbage()
         GLib.set_prgname(APP_ID)
-        theme.install(self.settings["dark_theme"])
-        for number in (signal.SIGTERM, signal.SIGINT):
+        theme.install(self.settings["theme"], self.settings["accent"])
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, self.quit)
         GLib.timeout_add_seconds(SAVE_SECONDS, self._save)
         GLib.idle_add(self._prepare_filters)
+        # What was only needed to start is free by then.
+        GLib.timeout_add_seconds(6, lambda: memory.give_back() and False,
+                                 priority=GLib.PRIORITY_LOW)
+        GLib.timeout_add_seconds(30, lambda: self._refresh_dangers() and False)
+        GLib.timeout_add_seconds(DANGERS_SECONDS, self._refresh_dangers)
+        action = Gio.SimpleAction.new("show-note", GLib.VariantType.new("s"))
+        action.connect("activate", self._show_note)
+        self.add_action(action)
+        self.meter = Meter(self._memory_wanted, self._show_memory)
         self.updates.start()
+
+    def _memory_wanted(self):
+        return bool(self.settings["memory_goal"]) or any(
+            window.is_active() and window.side.shows_memory for window in self.browser_windows())
+
+    def _show_memory(self):
+        for window in self.browser_windows():
+            window.show_memory()
 
     _arguments = ()
 
@@ -168,22 +336,33 @@ class App(Gtk.Application):
         self._arguments = command_line.get_arguments()[1:]
         options = [text for text in self._arguments if text.startswith("--")]
         texts = [text for text in self._arguments if not text.startswith("--")]
-        profile = self.profile(self.profiles.last)
+        profile, page = self.profile(self.profiles.last), ""
         for option in options:
             name, _, value = option.partition("=")
-            wanted = self.profiles.named(value) if name == "--profile" else None
+            wanted = (self.profiles.named(value) if name == "--profile" else
+                      self.profiles.get(value) if name == "--profile-id" else None)
             if wanted:
                 profile = self.profile(wanted["id"])
-            elif name not in ("--new-window", "--private", "--reopen"):
+            elif name == "--app" and value.startswith(("https://", "http://")):
+                page = value
+            elif name not in ("--new-window", "--private", "--reopen", "--guest", "--kiosk"):
                 command_line.printerr_literal(f"Pipit does not know {option}\n")
                 return 1
+        if page:
+            self.open_web_app(profile, page)
+            return 0
         uris = [uri for uri in (self._resolve(text, command_line.get_cwd() or "/", profile)
                                 for text in texts) if uri]
-        private = "--private" in options
-        fresh = private or "--new-window" in options or not profile.windows
-        window = self.open_window(profile, private, bool(uris)) if fresh else profile.windows[0]
+        private, kiosk = "--private" in options, "--kiosk" in options
+        fresh = private or kiosk or "--new-window" in options or not profile.front
+        if "--guest" in options:
+            fresh, window = True, self.open_guest()
+        else:
+            window = self.open_window(profile, private, bool(uris)) if fresh else profile.front
         for uri in uris:
             window.open_tab(uri)
+        if kiosk:
+            window.start_kiosk()
         if not fresh and not uris:
             window.open_tab()
         window.present()
@@ -196,9 +375,22 @@ class App(Gtk.Application):
         return address.resolve(path if os.path.isfile(path) else text,
                                profile.settings.search_url)
 
+    def ask_quit(self):
+        """Close all windows, but not in the middle of a download."""
+        busy = next((w for w in self.browser_windows() if w.active_downloads()), None)
+        if busy:
+            busy.ask("Stop downloads and quit?", "Unfinished downloads will be lost.", "Quit",
+                     self.quit)
+        else:
+            self.quit()
+
     def do_shutdown(self):
         for profile in self._used.values():
-            profile.save_tabs(once=self.restart)
+            profile.vault.lock()  # First, whatever may go wrong after it
+        for key in list(self._notes):
+            self._drop_note(key)
+        for profile in self._used.values():
+            profile.save_session(closing=True, keep=self.restart)
             profile.close()
         secret_clipboard.clear()
         Gtk.Application.do_shutdown(self)
@@ -215,4 +407,5 @@ class App(Gtk.Application):
     def _save(self):
         for profile in self._used.values():
             profile.save()
+        background.look_for_garbage()
         return GLib.SOURCE_CONTINUE

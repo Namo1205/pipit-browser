@@ -2,14 +2,15 @@
 
 from gi.repository import GLib, Gtk
 
-from ..core import address, logins
+from ..core import address, details, logins
 from ..vault import NEW, OPEN
 from ..web import hardening
-from .widgets import box, label, short_label
+from .widgets import box, clear, label, short_label
 
 FORGET_SECONDS = 120
 SETUP_TEXT = ("Your passwords are encrypted with one main password. Ubuntu asks for it, so Pipit "
               "never sees it. If you forget it, nobody can recover the saved passwords.")
+KINDS = {"address": (details.ADDRESS, "address", "person"), "card": (details.CARD, "card", "card")}
 RESULTS = {"none": "No login fields were found on this page",
            "moved": "The page changed, so nothing was filled in",
            "user": "User name filled in. Use the key again for the password"}
@@ -27,7 +28,7 @@ class KeyButton(Gtk.MenuButton):
     """`tools` is the Logins object below."""
 
     def __init__(self):
-        super().__init__(icon_name="dialog-password-symbolic", has_frame=False, visible=False,
+        super().__init__(icon_name="pipit-key-symbolic", has_frame=False, visible=False,
                          tooltip_text="Saved passwords (Ctrl+Shift+L)")
         self.tools = None
         self._content = box(True, 8, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8,
@@ -36,8 +37,7 @@ class KeyButton(Gtk.MenuButton):
         self.set_create_popup_func(lambda _button: self.tools.vault.check(self._show))
 
     def _clear(self):
-        while child := self._content.get_first_child():
-            self._content.remove(child)
+        clear(self._content)
 
     def _add_button(self, child, action, *classes):
         button = Gtk.Button(has_frame=bool(classes))
@@ -57,6 +57,7 @@ class KeyButton(Gtk.MenuButton):
     def _show(self, state, error):
         self._clear()
         origin = self.tools.origin()
+        page = self.tools.tab, origin  # What is chosen here goes into this page only.
         if error:
             self._content.append(label("Ubuntu's keyring is not available", "section"))
             self._content.append(label(error, "muted", wrap=True, max_width_chars=40))
@@ -71,6 +72,9 @@ class KeyButton(Gtk.MenuButton):
             self._add_button("Choose a main password" if new else "Unlock",
                              self.tools.unlock_and_show, "suggested-action").grab_focus()
             return
+        if self.tools.detail:
+            self._show_details(page, *KINDS[self.tools.detail])
+            return
         own, related = self.tools.matching(origin)
         self._content.append(label(
             f"Passwords for {site_name(origin)}" if own or related else
@@ -81,12 +85,26 @@ class KeyButton(Gtk.MenuButton):
             text = [short_label(key.username or "(no user name)", 34)]
             if key in related:
                 text.append(short_label(f"Saved for {site_name(key.origin)}", 38, "muted"))
-            button = self._add_button(box(True, 0, text), lambda k=key: self.tools.fill(k))
+            button = self._add_button(box(True, 0, text), lambda k=key: self.tools.fill(k, page))
             first = first or button
         self._content.append(Gtk.Separator())
         if origin:
-            self._add_button("Create a strong password", self.tools.create)
+            self._add_button("Create a strong password", lambda: self.tools.create(page))
         last = self._add_button("All passwords…", self.tools.show_all)
+        (first or last).grab_focus()
+
+    def _show_details(self, page, kind, name, _icon):
+        """Addresses or cards for the form on the page."""
+        known = self.tools.vault.details(kind)
+        self._content.append(label(f"Fill in {'an' if name[0] == 'a' else 'a'} {name}" if known
+                                   else f"No {name} saved yet", "section"))
+        first = None
+        for key in known:
+            button = self._add_button(short_label(key.username, 40),
+                                      lambda k=key: self.tools.fill_details(k, page))
+            first = first or button
+        self._content.append(Gtk.Separator())
+        last = self._add_button("Addresses and cards…", self.tools.show_details)
         (first or last).grab_focus()
 
 
@@ -123,12 +141,35 @@ class Logins:
         self._pending = None  # (Key, password) waiting for an answer
         self._timer = 0
 
+    @property
+    def tab(self):
+        return self._window.tabs.current
+
     def origin(self):
+        return self.tab.login_origin if self.tab else ""
+
+    def _still_there(self, page):
+        """Is `page`, a tab and its site, still what the user sees? A page may close its tab
+        or open another one while the list of passwords is shown."""
+        tab, origin = page
+        if origin and tab is self.tab and tab.login_origin == origin:
+            return True
+        self._window.toast(RESULTS["moved"])
+        return False
+
+    @property
+    def detail(self):
+        """The page has a form for an "address" or a "card" in use, or an empty text."""
         tab = self._window.tabs.current
-        return tab.login_origin if tab else ""
+        return tab.detail_field if tab and self._window.settings["offer_details"] else ""
 
     def update(self, tab):
-        self._button.set_visible(bool(tab.login_field and tab.login_origin))
+        detail = self.detail
+        self._button.set_visible(bool((tab.login_field or detail) and tab.login_origin))
+        self._button.set_icon_name(
+            f"pipit-{KINDS[detail][2] if detail else 'key'}-symbolic")
+        self._button.set_tooltip_text(f"Fill in a saved {KINDS[detail][1]}" if detail else
+                                      "Saved passwords (Ctrl+Shift+L)")
 
     def open(self):
         self._button.set_visible(True)
@@ -138,9 +179,12 @@ class Logins:
         self.vault.unlock(lambda opened, error: self.open() if opened else
                           self._window.toast(error) if error else None)
 
-    def show_all(self):
+    def show_all(self, check=False):
         from .passwords import Passwords
-        Passwords(self._window, self.vault).present()
+        Passwords(self._window, self.vault, check).present()
+
+    def show_details(self):
+        self._window.show_details()
 
     def matching(self, origin):
         """Logins saved for exactly this site, and for others of the same owner."""
@@ -153,8 +197,9 @@ class Logins:
 
     # Filling
 
-    def fill(self, key):
-        tab, origin = self._window.tabs.current, self.origin()
+    def fill(self, key, page):
+        """`page` is the (tab, site) that the user chose this login for."""
+        tab, origin = page
 
         def finished(outcome):
             if outcome in RESULTS:
@@ -163,18 +208,35 @@ class Logins:
         def loaded(password, error):
             if password is None:
                 self._window.toast(error or "The password could not be read")
-            elif tab.login_origin == origin:
+            elif self._still_there(page):
                 self._window.settings.trust_password_site(_base(origin))
                 tab.fill_login(logins.Key(origin, key.username), password, finished)
-            else:
-                finished("moved")
 
-        if origin:
+        if self._still_there(page):
             self.vault.password(key, loaded)
 
-    def create(self):
+    def fill_details(self, key, page):
+        """An address or a card."""
+        tab = page[0]
+
+        def finished(count):
+            if count < 1:
+                self._window.toast("No fields for this were found on this page" if not count else
+                                   RESULTS["moved"])
+
+        def loaded(text, error):
+            values = details.unpack(key.origin, text or "")
+            if not values:
+                self._window.toast(error or "It could not be read")
+            elif self._still_there(page):
+                tab.fill_details(details.for_form(key.origin, values), finished)
+
+        if self._still_there(page):
+            self.vault.password(key, loaded)
+
+    def create(self, page):
         """Fill in a new password and offer at once to save it."""
-        origin, password = self.origin(), logins.new_password()
+        (tab, origin), password = page, logins.new_password()
 
         def finished(outcome):
             if outcome.startswith("filled"):
@@ -183,7 +245,8 @@ class Logins:
                 self._window.toast("No field for a new password was found on this page"
                                    if outcome == "none" else RESULTS[outcome])
 
-        self._window.tabs.current.fill_login(logins.Key(origin, ""), password, finished, True)
+        if self._still_there(page):
+            tab.fill_login(logins.Key(origin, ""), password, finished, True)
 
     # Saving
 

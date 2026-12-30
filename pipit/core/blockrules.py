@@ -5,7 +5,8 @@ import json
 import re
 
 MAX_DOMAINS = 50000
-_DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,62}$")
+_DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+"
+                     r"[a-z][a-z0-9-]{1,62}$")
 
 
 def parse(text):

@@ -93,18 +93,22 @@ class BookmarksBar(Gtk.Box):
         self._entries = []
         self._row = _FitRow()
         self.set_layout_manager(self._row)
-        self.more = Gtk.MenuButton(icon_name="pan-end-symbolic", has_frame=False,
+        self.more = Gtk.MenuButton(icon_name="pipit-right-symbolic", has_frame=False,
                                    focus_on_click=False, tooltip_text="More bookmarks")
         self.more.set_create_popup_func(lambda button: button.set_menu_model(self._rest()))
         self.all = Gtk.Button(has_frame=False, focus_on_click=False,
                               tooltip_text="All bookmarks (Ctrl+Shift+O)",
                               child=box(spacing=6, children=(
-                                  Gtk.Image(icon_name="user-bookmarks-symbolic"),
+                                  Gtk.Image(icon_name="pipit-bookmarks-symbolic"),
                                   short_label("All bookmarks", 20))))
         self.all.connect("clicked", lambda _b: on_all())
         drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
         drop.connect("drop", self._on_drop)
         self.add_controller(drop)
+
+    def let_go(self):
+        """See ui/discard.py. These two are not in the bar while there are no bookmarks."""
+        return self.more, self.all
 
     def show_items(self, items):
         self._entries = tree(items)
@@ -146,8 +150,9 @@ class BookmarksBar(Gtk.Box):
         return button
 
     def _folder(self, name, items):
-        button = Gtk.MenuButton(has_frame=False, focus_on_click=False, child=box(
-            spacing=6, children=(Gtk.Image(icon_name="folder-symbolic"), short_label(name, 18))))
+        shown = Gtk.Image(icon_name="pipit-folder-symbolic"), short_label(name, 18)
+        button = Gtk.MenuButton(has_frame=False, focus_on_click=False,
+                                child=box(spacing=6, children=shown))
         # Built when first opened, to save memory.
         button.set_create_popup_func(
             lambda b: b.get_menu_model() or b.set_menu_model(_menu(items, (name,))))

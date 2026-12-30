@@ -2,11 +2,9 @@
 
 import gzip
 import os
-import threading
 import time
 
-from gi.repository import GLib
-
+from .. import background
 from ..core import blockrules, paths
 from ..core.filterlist import Rules
 from . import filter_files
@@ -32,12 +30,11 @@ def update(extra_url, done):
                 _store(name, text)
             if not extra_url:
                 (filter_files.updated_dir() / (filter_files.EXTRA + ".gz")).unlink(missing_ok=True)
-            result = ("Updated", True)
+            return "Updated", True
         except Exception as error:  # Any network or file error is reported.
-            result = (str(error)[:60] or "Failed", False)
-        GLib.idle_add(lambda: done(*result) and False)
+            return str(error)[:60] or "Failed", False
 
-    threading.Thread(target=work, daemon=True).start()
+    background.start(work, lambda result: done(*result))
 
 
 def _fetch(url):

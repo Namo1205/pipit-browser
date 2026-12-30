@@ -1,7 +1,8 @@
-"""Bar that offers a newer version of Pipit."""
+"""Bar that offers a newer version of Pipit, and says once what is in it."""
 
 from gi.repository import Gtk
 
+from .. import __version__
 from ..updates import DONE, FAILED, READY, RELEASES, WEBSITE, WORKING
 from .widgets import box, clear, label
 
@@ -18,8 +19,14 @@ class UpdateBar(Gtk.Box):
 
     def show_state(self):
         updates = self._app.updates
-        self.set_visible(updates.shown)
+        fresh = updates.fresh and not (updates.shown or self._window.private)
+        self.set_visible(updates.shown or fresh)
         clear(self.buttons)
+        if fresh:
+            self._fill(f"Pipit is now version {__version__}.", (
+                ("Close", updates.welcomed), ("See what it can do", self._show_help)))
+        if not updates.shown:
+            return
         news = f"{RELEASES}/tag/v{updates.version}"
         text, buttons = {
             READY: (f"Pipit {updates.version} is available.", (
@@ -32,6 +39,9 @@ class UpdateBar(Gtk.Box):
                 ("Later", updates.later),
                 ("Open the website", lambda: self._window.open_tab(WEBSITE)))),
         }[updates.state]
+        self._fill(text, buttons)
+
+    def _fill(self, text, buttons):
         self.text.set_text(text)
         for name, action in buttons:
             button = Gtk.Button(label=name, focus_on_click=False)
@@ -39,6 +49,10 @@ class UpdateBar(Gtk.Box):
             self.buttons.append(button)
         if buttons:
             button.add_css_class("suggested-action")
+
+    def _show_help(self):
+        self._window.activate_action("win.help")
+        self._app.updates.welcomed()
 
     def _restart(self):
         if any(window.active_downloads() for window in self._app.browser_windows()):

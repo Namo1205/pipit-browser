@@ -1,13 +1,11 @@
 """Load the compiled ad and tracker filter, compiling it when lists change."""
 
-import os
 import sys
-from pathlib import Path
 
-from gi.repository import Gio, GLib
+from gi.repository import GLib
 
 from ..core import paths
-from . import filter_files
+from . import filter_files, helper
 
 
 class Blocker:
@@ -45,12 +43,8 @@ class Blocker:
         if self._compiling:
             return
         self._compiling = True
-        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
-        root = str(Path(__file__).parent.parent.parent)
-        launcher.setenv("PYTHONPATH", os.pathsep.join(
-            p for p in (root, os.environ.get("PYTHONPATH")) if p), True)
         try:
-            process = launcher.spawnv([sys.executable, "-m", "pipit.web.compile_filters"])
+            process = helper.run("pipit.web.compile_filters")
         except GLib.Error as error:
             print(f"pipit: ad blocking unavailable: {error.message}", file=sys.stderr)
             self._compiling = False

@@ -9,7 +9,8 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=io.github.Namo1205.Pipit
 Categories=Network;WebBrowser;
-MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+Keywords=Internet;WWW;Web;Browser;
+MimeType=text/html;application/xhtml+xml;application/x-mimearchive;application/pdf;image/svg+xml;x-scheme-handler/http;x-scheme-handler/https;
 Actions=window;private;
 
 [Desktop Action window]

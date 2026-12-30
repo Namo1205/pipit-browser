@@ -18,4 +18,11 @@ def open_uri(uri):
 
 
 def open_folder(path):
+    """Or a file, in the program the user chose for it."""
     return open_uri(Gio.File.new_for_path(path).get_uri())
+
+
+def show_file(path):
+    """Select a file in the file manager."""
+    from gi.repository import Gtk
+    Gtk.FileLauncher.new(Gio.File.new_for_path(path)).open_containing_folder(None, None, None)

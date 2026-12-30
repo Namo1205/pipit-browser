@@ -80,7 +80,7 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
 </header>
 <main id="top">
   <h1>A small browser that gives your memory back</h1>
-  <p class="lead">Pipit is a free web browser for Ubuntu. It uses about 50 MB when you open it, puts tabs you are not using to sleep, and blocks ads from the start.</p>
+  <p class="lead">Pipit is a free web browser for Ubuntu. It uses about 55 MB when you open it, puts tabs you are not using to sleep, and blocks ads from the start.</p>
   <div class="start">
     <a class="button" href="#install">Install Pipit</a>
     <span class="muted">For Ubuntu 24.04 or newer</span>
@@ -91,14 +91,30 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
     <div class="pair">
       <div>
         <h2>Tabs that go to sleep</h2>
-        <p>A tab you have left alone gives its memory back. It stays in your list and loads again when you return. You can see how much memory Pipit is using at any time.</p>
+        <p>A tab you have left alone gives its memory back. It keeps its place and loads again where you left off.</p>
+        <p>The memory panel shows what every tab uses, and you decide how much Pipit should save.</p>
       </div>
-      <img class="shot" src="page.webp" width="1100" height="750" loading="lazy" alt="A Wikipedia article about pipits open in the browser">
+      <img class="shot" src="page.webp" width="1100" height="750" loading="lazy" alt="A Wikipedia article about pipits, with the memory panel beside it: one tab in use, four asleep">
+    </div>
+    <div class="pair flip">
+      <div>
+        <h2>One field for everything</h2>
+        <p>Type an address, a search, a sum such as 12*7, or what you want to do, such as "screenshot". Start with @tabs, @bookmarks or @history to look only there.</p>
+        <p>The suggestions come from your own computer. The search engine sees what you type only if you turn that on.</p>
+      </div>
+      <img class="shot" src="address.webp" width="900" height="420" loading="lazy" alt="The address bar with the word pipit and matching tabs, visited pages and an action below it">
+    </div>
+    <div class="pair">
+      <div>
+        <h2>Two pages side by side</h2>
+        <p>Drop a tab at the side of a page to see both at once. Tabs can also be put into groups, folded, kept for later, or listed at the side of the window.</p>
+      </div>
+      <img class="shot" src="split.webp" width="1100" height="750" loading="lazy" alt="The articles about pipits and wagtails next to each other in one window">
     </div>
     <div class="pair flip">
       <div>
         <h2>Just the article</h2>
-        <p>The reading view removes menus and clutter. Light is the standard look, dark is one switch away, and tabs can sit at the side.</p>
+        <p>The reading view removes menus and clutter. Choose the letters, their size and the ground, or let Pipit read it aloud.</p>
       </div>
       <img class="shot" src="reading.webp" width="1100" height="750" loading="lazy" alt="The same article in the reading view, in the dark theme with tabs at the side">
     </div>
@@ -106,6 +122,7 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
       <div>
         <h2>Passwords stay yours</h2>
         <p>Saved passwords are encrypted on your computer behind one main password. They are filled in only when you ask, only on the right site, and they lock again after ten minutes.</p>
+        <p>Pipit also finds weak and repeated ones, and compares them with known leaks if you want.</p>
       </div>
       <img class="shot" src="passwords.webp" width="620" height="520" loading="lazy" alt="The list of saved passwords, each one hidden">
     </div>
@@ -113,26 +130,30 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
       <div>
         <h2>Bookmarks in their folders</h2>
         <p>Import from Chrome, Firefox, Brave and others with your folders as you left them. History comes along too, and passwords from an exported file.</p>
-        <p>The bookmarks bar uses the full width of the window. Drag bookmarks to sort them, or right-click to change them.</p>
+        <p>Bookmarks, history, downloads and pages to read later open beside the page, not over it.</p>
       </div>
-      <img class="shot" src="folders.webp" width="600" height="520" loading="lazy" alt="The bookmarks window, with folders for news, recipes, learning and travel">
+      <img class="shot" src="folders.webp" width="600" height="520" loading="lazy" alt="The bookmarks panel beside a page, with folders for news, recipes, learning and travel">
     </div>
     <div class="pair">
       <div>
         <h2>One profile for each of you</h2>
-        <p>Share a computer without sharing a browser, or keep work and home apart. Every profile has its own bookmarks, history, logins, passwords and settings.</p>
+        <p>Share a computer without sharing a browser, or keep work and home apart. Every profile has its own bookmarks, history, logins, passwords and settings. Right-click a link to open it in another profile. A guest window forgets everything.</p>
       </div>
-      <img class="shot" src="profiles.webp" width="640" height="420" loading="lazy" alt="The profile menu, with the profiles Robin, Work and Maya">
+      <img class="shot" src="profiles.webp" width="640" height="500" loading="lazy" alt="The profile menu, with the profiles Robin, Work and Maya">
     </div>
     <div class="grid" style="margin-top:72px">
       <div><h3>Ad and tracker blocking</h3><p>Built in, with EasyList and EasyPrivacy. Turn it off for one site with the shield.</p></div>
-      <div><h3>Find anything</h3><p>Search your tabs, bookmarks and history, or any word on the page.</p></div>
-      <div><h3>Warns about unsafe pages</h3><p>Uses encrypted connections, and stops forms that would send your data in the open.</p></div>
+      <div><h3>Warns about dangerous sites</h3><p>Knows about 130,000 of them. The list is on your computer, so nobody learns where you go.</p></div>
+      <div><h3>Sites as apps</h3><p>Give a site its own window and its own place in Ubuntu's menu.</p></div>
+      <div><h3>Read later</h3><p>Keeps a copy of a page that also opens without a connection.</p></div>
+      <div><h3>Mini player</h3><p>Watch a video in a small window above your other work.</p></div>
+      <div><h3>Send to your phone</h3><p>Shows a code for your phone's camera, without the parts of an address that track you.</p></div>
+      <div><h3>Your own scripts</h3><p>Add-ons change pages the way you like. Many scripts for Tampermonkey work.</p></div>
+      <div><h3>Everything in one backup</h3><p>One locked file moves bookmarks, settings and passwords to another computer.</p></div>
       <div><h3>Private windows</h3><p>Everything from the window is forgotten when you close it, except files you save.</p></div>
-      <div><h3>Strong passwords</h3><p>Creates a new one for you when you sign up somewhere.</p></div>
       <div><h3>Signed in only where you want</h3><p>Logins end when you close Pipit, except on the sites you choose.</p></div>
-      <div><h3>Everyday tools</h3><p>Spell check, page translation, screenshots, PDF printing and your own search engine.</p></div>
-      <div><h3>No tracking by us</h3><p>No account and no advertising. Pipit only <a href="numbers.html">looks for an update</a> once a day, which you can turn off.</p></div>
+      <div><h3>Everyday tools</h3><p>Translation, spell check, screenshots, page size for each site and your own search words. PDF files can be read, marked, filled with text and signed.</p></div>
+      <div><h3>No tracking by us</h3><p>No account and no advertising. Once a day Pipit <a href="numbers.html">looks for an update</a> and a new list of dangerous sites. You can turn both off.</p></div>
     </div>
   </section>
 
@@ -141,14 +162,14 @@ footer p { border-top: 1px solid var(--line); padding: 24px 0 40px; max-width: n
       <div>
         <h2>Install</h2>
         <p>Open the Terminal with Ctrl+Alt+T, paste these three lines and press Enter. Ubuntu asks for your password.</p>
-<pre id="commands">cd /tmp
-wget -T 10 -O pipit-browser.deb https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb
+<pre id="commands">cd "$(mktemp -d)" &amp;&amp;
+wget -T 10 -O pipit-browser.deb https://github.com/Namo1205/pipit-browser/releases/latest/download/pipit-browser.deb &amp;&amp;
 sudo apt install ./pipit-browser.deb</pre>
         <button type="button" id="copy" hidden>Copy commands</button>
       </div>
       <div>
         <h3>Then</h3>
-        <p>Open Pipit from your apps. To bring your bookmarks along, choose "Import from another browser" in its menu.</p>
+        <p>Open Pipit from your apps. To bring your bookmarks along, choose "Import" in its menu.</p>
         <h3>Update or remove</h3>
         <p>Pipit tells you about a new version, and one press installs it. Version 1.5.0 needs the lines above once more. To remove it, run <code>sudo apt remove pipit-browser</code>.</p>
         <h3>Other downloads</h3>
@@ -162,8 +183,8 @@ sudo apt install ./pipit-browser.deb</pre>
     <div class="grid">
       <div><h3>It is new</h3><p>Pipit is made by one person. Try it beside your current browser first.</p></div>
       <div><h3>Ubuntu only</h3><p>Tested on Ubuntu 24.04. There is no version for Windows, Mac or phones.</p></div>
-      <div><h3>What is missing</h3><p>No extensions, no syncing between devices and no passkeys. Netflix and similar services do not play.</p></div>
-      <div><h3>Fake sites</h3><p>Pipit asks you to check the address before a first password, but has no list of known fake sites.</p></div>
+      <div><h3>What does not work</h3><p>Video calls such as Meet or Zoom, Netflix and similar services, passkeys, Chrome's extensions and syncing between devices. Keep another browser for those.</p></div>
+      <div><h3>Fake sites</h3><p>No list is complete. Look at the address before you type a password; Pipit reminds you the first time.</p></div>
       <div><h3>Updates</h3><p>The part that draws pages, WebKitGTK, is updated with Ubuntu. Pipit looks for its own updates and asks before installing one.</p></div>
       <div><h3>Your main password</h3><p>Nobody can recover it if you forget it, so keep it somewhere safe.</p></div>
     </div>
@@ -171,7 +192,7 @@ sudo apt install ./pipit-browser.deb</pre>
   </section>
 </main>
 <footer>
-  <p class="muted">Pipit is free software under the <a href="https://github.com/Namo1205/pipit-browser/blob/main/LICENSE">GNU GPL 3</a> or later. Ad filters by <a href="https://easylist.to/">the EasyList authors</a>, CC BY-SA 3.0. The pictures show <a href="https://en.wikipedia.org/wiki/Pipit">Wikipedia's article on pipits</a>, CC BY-SA 4.0, with photos by its contributors.</p>
+  <p class="muted">Pipit is free software under the <a href="https://github.com/Namo1205/pipit-browser/blob/main/LICENSE">GNU GPL 3</a> or later. Ad filters by <a href="https://easylist.to/">the EasyList authors</a>, CC BY-SA 3.0. The list of dangerous sites is by <a href="https://github.com/hagezi/dns-blocklists">HaGeZi</a>, GPL 3. The pictures show <a href="https://en.wikipedia.org/wiki/Pipit">Wikipedia's article on pipits</a>, CC BY-SA 4.0, with photos by its contributors.</p>
 </footer>
 <script>
 const copy = document.getElementById('copy');

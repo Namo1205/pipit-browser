@@ -59,6 +59,17 @@ def new_password(length=LENGTH):
             return password
 
 
+def write_export(passwords):
+    """{Key: password} as the CSV file that browsers import."""
+    file = io.StringIO()
+    rows = csv.writer(file)
+    rows.writerow(("name", "url", "username", "password"))
+    for key in sorted(passwords):
+        rows.writerow((urlsplit(key.origin).hostname, key.origin + "/", key.username,
+                       passwords[key]))
+    return file.getvalue()
+
+
 def read_export(text):
     """Read the CSV file other browsers export: ({Key: password}, skipped).
 

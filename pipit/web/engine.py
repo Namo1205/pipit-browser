@@ -10,10 +10,12 @@ import shutil
 from gi.repository import GLib, WebKit
 
 from ..core import paths, storage
+from . import graphics
 from .downloads import Downloads
 from .kept_cookies import KeptCookies
 
 WEB_PROCESS_LIMIT_MB = 600
+CACHE_MODEL = WebKit.CacheModel.DOCUMENT_BROWSER
 _in_use = set()  # Data folders of engines that still exist
 _started = False  # Whether WebKit's network process may be running
 
@@ -28,11 +30,27 @@ def delete_saved_logins(data, cache):
         file.unlink(missing_ok=True)
 
 
+def _prepare():
+    """Once, before the first engine.
+
+    WebKit decides how many page processes to keep after leaving a site when a
+    context is made, not when that context gets its cache model. With the usual
+    model it keeps up to 28 for 5 minutes. So a first context, not used for
+    anything, sets the model for those after it.
+    """
+    if not _started:
+        graphics.skip_drivers()
+        WebKit.WebContext().set_cache_model(CACHE_MODEL)
+
+
 class Engine:
-    def __init__(self, settings, blocker, data, cache, private=False):
-        """`data` and `cache` are the profile's folders."""
+    def __init__(self, settings, blocker, data, cache, scripts, private=False):
+        """`data` and `cache` are the profile's folders, `scripts` its user scripts."""
         global _started
+        _prepare()
         self.settings = settings
+        self.scripts = scripts
+        self.caret = False  # Move through pages with a text cursor (F7)
         paths.ensure(data)
         paths.ensure(cache)
         self.private = private
@@ -43,13 +61,16 @@ class Engine:
         pressure = WebKit.MemoryPressureSettings.new()
         pressure.set_memory_limit(WEB_PROCESS_LIMIT_MB)
         self.context = WebKit.WebContext(memory_pressure_settings=pressure)
-        self.context.set_cache_model(WebKit.CacheModel.DOCUMENT_BROWSER)
+        self.context.set_cache_model(CACHE_MODEL)
+        self.context.connect("initialize-notification-permissions", self._allow_notifications)
 
         languages = [name for name in GLib.get_language_names()
                      if re.fullmatch("[a-z]{2,3}_[A-Z]{2}", name)]
         if settings["spell_check"] and languages:
             self.context.set_spell_checking_languages(languages)
             self.context.set_spell_checking_enabled(True)
+        if settings["languages"]:
+            self.context.set_preferred_languages(settings["languages"])
 
         # Files on disk let a page open faster in the next tab, even if they are
         # deleted on closing. Two engines must not write the same files.
@@ -72,8 +93,17 @@ class Engine:
         self.session.set_persistent_credential_storage_enabled(False)
         self.session.get_website_data_manager().set_favicons_enabled(True)
         self.http_allowed = set()  # Hosts the user opened without encryption.
+        self.danger_accepted = set()  # Hosts the user opened in spite of the warning.
         self.blocker = blocker
         self.downloads = Downloads(self.session, settings)
+
+    def _allow_notifications(self, context):
+        """Tell pages at once on which sites the user always allows or never wants them."""
+        chosen = {True: [], False: []}
+        for host, choices in self.settings.sites().items():
+            if "notifications" in choices:
+                chosen[choices["notifications"]].append(WebKit.SecurityOrigin.new("https", host, 0))
+        context.initialize_notification_permissions(chosen[True], chosen[False])
 
     def when_ready(self, run):
         """Run once ad filters and kept logins are in place."""
@@ -97,14 +127,78 @@ class Engine:
             self._cookies.stop()
             self._cookies = None
 
-    def clear_data(self, done):
-        """Delete cookies, cache and site storage, then call `done(ok)`."""
+    # What sites stored
+
+    _KINDS = {  # As in ui/clear_data.py
+        "cache": WebKit.WebsiteDataTypes.MEMORY_CACHE | WebKit.WebsiteDataTypes.DISK_CACHE
+        | WebKit.WebsiteDataTypes.OFFLINE_APPLICATION_CACHE | WebKit.WebsiteDataTypes.DOM_CACHE,
+        "logins": WebKit.WebsiteDataTypes.COOKIES | WebKit.WebsiteDataTypes.SESSION_STORAGE
+        | WebKit.WebsiteDataTypes.LOCAL_STORAGE | WebKit.WebsiteDataTypes.INDEXEDDB_DATABASES
+        | WebKit.WebsiteDataTypes.SERVICE_WORKER_REGISTRATIONS | WebKit.WebsiteDataTypes.ITP
+        | WebKit.WebsiteDataTypes.HSTS_CACHE | WebKit.WebsiteDataTypes.DEVICE_ID_HASH_SALT,
+    }
+
+    def clear_data(self, done, kinds=(), seconds=0, hosts=()):
+        """Delete what sites stored in the last seconds, or ever. `done(ok)`.
+
+        `kinds` are "cache" and "logins"; without any, everything goes. WebKit cannot tell how
+        old a login is. With `seconds`, those of the sites in `hosts` go, new and old.
+        """
         def finished(manager, result):
             try:
-                done(manager.clear_finish(result))
-            except Exception as error:  # GLib.Error
-                print(f"pipit: could not clear website data: {error}")
+                ok = manager.clear_finish(result)
+            except GLib.Error as error:
+                print(f"pipit: could not clear website data: {error.message}")
+                ok = False
+            if ok and seconds and hosts and "logins" in (kinds or self._KINDS):
+                self._forget(hosts, self._KINDS["logins"], done)
+            else:
+                done(ok)
+
+        types = WebKit.WebsiteDataTypes.ALL
+        if kinds:
+            types = WebKit.WebsiteDataTypes(0)
+            for kind in kinds:
+                types |= self._KINDS[kind]
+        if seconds:
+            types = WebKit.WebsiteDataTypes(types & ~WebKit.WebsiteDataTypes.COOKIES)
+        self.session.get_website_data_manager().clear(
+            types, seconds * 1_000_000, None, finished)
+
+    def stored_sites(self, done):
+        """`done([(name, bytes on disk, data)])`, the biggest first."""
+        def finished(manager, result):
+            try:
+                found = manager.fetch_finish(result)
+            except GLib.Error:
+                found = []
+            done(sorted(((data.get_name() or "", data.get_size(WebKit.WebsiteDataTypes.ALL), data)
+                         for data in found), key=lambda entry: (-entry[1], entry[0])))
+
+        self.session.get_website_data_manager().fetch(
+            WebKit.WebsiteDataTypes.ALL, None, finished)
+
+    def forget_site(self, domain, done):
+        """Delete all that one site stored. `done(ok)`."""
+        self._forget([domain], WebKit.WebsiteDataTypes.ALL, done)
+
+    def _forget(self, hosts, types, done):
+        def belongs(name):
+            """WebKit names the whole site, such as example.org for www.example.org."""
+            return any(f".{host}".endswith(f".{name}") or name.endswith(f".{host}")
+                       for host in hosts)
+
+        def removed(manager, result):
+            try:
+                done(manager.remove_finish(result))
+            except GLib.Error:
                 done(False)
 
-        self.session.get_website_data_manager().clear(
-            WebKit.WebsiteDataTypes.ALL, 0, None, finished)
+        def listed(sites):
+            wanted = [data for name, _size, data in sites if name and belongs(name)]
+            if wanted:
+                self.session.get_website_data_manager().remove(types, wanted, None, removed)
+            else:
+                done(True)
+
+        self.stored_sites(listed)

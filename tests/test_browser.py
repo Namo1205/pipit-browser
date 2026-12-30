@@ -1,262 +1,27 @@
-"""Drives the real browser against local servers.
+"""Drives the real browser: pages, tabs, windows, passwords, downloads, updates."""
 
-Run with tests/run.sh, which gives it a private profile. Tests that press keys
-or click need a virtual display and xdotool; they are skipped otherwise.
-"""
-
-import gc
-import gzip
 import os
-import shutil
 import signal
-import ssl
 import subprocess
-import sys
-import threading
-import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-if "PIPIT_TEST_PROFILE" not in os.environ:
-    raise unittest.SkipTest("run through tests/run.sh")
+# First: it gets this process ready for the others.
+from .browser import (KEYS, PROFILE, RELEASE, Browser, cookies, over_bad_connection, requests,
+                      serve, spin, web_processes)
 
-PROFILE = Path(os.environ["PIPIT_TEST_PROFILE"])
-KEYS = os.environ.get("PIPIT_TEST_KEYS") == "1" and shutil.which("xdotool")
-sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
+import measure_ram
+from gi.repository import Gio, GLib, Gtk
 
-import gi  # noqa: E402
-
-for name, version in (("Gdk", "4.0"), ("Graphene", "1.0"), ("Gtk", "4.0"), ("WebKit", "6.0")):
-    gi.require_version(name, version)
-
-from pipit.web import graphics  # noqa: E402
-
-graphics.apply()
-
-import measure_ram  # noqa: E402
-from gi.repository import Gio, GLib, Graphene, Gtk  # noqa: E402
-
-from pipit.app import App  # noqa: E402
-from pipit.core.logins import Key  # noqa: E402
-from pipit import updates  # noqa: E402
-from pipit.tabs.tab import EMPTY, LIVE, SUSPENDED  # noqa: E402
-from pipit.ui.bookmark_editor import BookmarkEditor  # noqa: E402
-from pipit.ui.profiles import ProfileEditor  # noqa: E402
-
-PAGES = {
-    "/one": "<title>One</title><a id=a href=/two>two</a>",
-    "/two": "<title>Two</title>two",
-    "/click": "<title>Click</title><style>a{position:fixed;inset:0;display:block}</style>"
-              "<a href='%s'>go</a>",
-    "/blank": "<title>Blank</title><style>a{position:fixed;inset:0;display:block}</style>"
-              "<a href=/popup target=_blank rel=opener>go</a>",
-    "/popup": "<title>Popup</title><script>if(opener)opener.document.title='Told';</script>",
-    "/unasked": "<title>Quiet</title><script>window.open('/two');location='mailto:a@b.c'</script>",
-    "/script": "<title>Off</title><script>document.title='On'</script><img src=/pixel>",
-    "/ads": "<title>Ads</title><script src='http://track.localhost:%d/ad.js'></script>"
-            "<img src=/banner-1><img src=/pixel><p id=advert>ad</p>"
-            "<script>onload=()=>document.title="
-            "getComputedStyle(advert).display=='none'?'Hidden':'Shown'</script>",
-    "/keys": "<title>Keys</title><script>addEventListener('keydown',e=>{e.preventDefault();"
-             "document.title='Page saw '+e.key},true)</script>",
-    "/form": "<title>Form</title><textarea autofocus style='position:fixed;inset:0'></textarea>",
-    "/login": "<title>Login</title><input type=password style='position:fixed;inset:0;width:100%%'>%s",
-    "/post": "<title>Post</title><body onload='document.forms[0].submit()'>"
-             "<form method=post action='http://plain.test:%s/steal'><input name=p value=x></form>",
-    "/article": "<title>Story</title><nav>Menu words</nav><h1>Headline</h1><div>"
-                + "<p onclick=x()>This sentence is about as long as a normal one and has <a href=/two>a link</a>. " * 40
-                + "<script>1</script></div>",
-    "/signin": "<title>Signin</title><form method=post action=/two><input name=user autofocus>"
-               "<input name=pass type=password><button>Go</button></form>",
-    "/signup": "<title>Signup</title><form action=/two><input name=email value=new@x.org>"
-               "<input type=password autocomplete=new-password><input type=password></form>",
-    "/spa": "<title>Spa</title><div id=f><input id=user><input type=password id=p>"
-            "<button type=button onclick='setTimeout(()=>f.remove(),300)'>Go</button></div>",
-    "/framed": "<title>Framed</title><iframe src=/signin width=600 height=300></iframe>",
-    "/login-cookie": "<title>Login-cookie</title>hello",
-    "/kept": "<title>New</title><script src=/kept.js></script>",
-    "/kept.js": "if(localStorage.me)document.title='Known';localStorage.me=1",
-    "/where": "<title>Asking</title><script>navigator.geolocation.getCurrentPosition("
-              "()=>document.title='Given',()=>document.title='Denied')</script>",
-}
-PNG = (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rID"
-       b"ATx\xdac\xfc\xcf\xc0P\x0f\0\x04\x85\x01\x80\x84\xa9\x8c!\0\0\0\0IEND\xaeB`\x82")
-requests = []
-RELEASE = {}  # path -> file, for the update tests
-cookies = []  # (path, Cookie header)
-over_bad_connection = []
+from pipit import updates
+from pipit.core.logins import Key
+from pipit.tabs.tab import EMPTY, LIVE, SUSPENDED
+from pipit.ui.bookmark_editor import BookmarkEditor
+from pipit.ui.profiles import ProfileEditor
+from pipit.ui.tab_views import TabLabel
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
-    def do_POST(self):
-        self.rfile.read(int(self.headers["Content-Length"]))
-        self.do_GET()
-
-    def do_GET(self):
-        requests.append(self.path)
-        if isinstance(self.connection, ssl.SSLSocket):
-            over_bad_connection.append(self.path)
-        path, _, query = self.path.partition("?")
-        cookies.append((path, self.headers.get("Cookie", "")))
-        if path.startswith("/file"):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Disposition", 'attachment; filename="../../note.txt"')
-            slow = path == "/file-slow"
-            self.send_header("Content-Length", "1000000" if slow else "5")
-            self.end_headers()
-            try:
-                self.wfile.write(b"hello" * (20000 if slow else 1))
-                self.wfile.flush()
-                if slow:
-                    time.sleep(4)
-            except OSError:
-                pass
-            return
-        if path in RELEASE:
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(RELEASE[path])
-            return
-        if path == "/favicon.ico":
-            self.send_response(200)
-            self.send_header("Content-Type", "image/png")
-            self.end_headers()
-            self.wfile.write(PNG)
-            return
-        body = PAGES.get(path)
-        self.send_response(200 if body else 404)
-        self.send_header("Content-Type", "text/html")
-        if path.startswith("/kept"):
-            self.send_header("Cache-Control", "max-age=600")
-            self.send_header("Set-Cookie", "kept=topsecret; Max-Age=9999")
-        if path == "/login-cookie":
-            self.send_header("Set-Cookie", "session=me; HttpOnly; SameSite=Lax")
-            self.send_header("Set-Cookie", "long=lasting; Max-Age=9999")
-        self.end_headers()
-        if body and "%" in body:
-            body = body % (self.server.server_port if path == "/ads" else query)
-        self.wfile.write((body or "").encode())
-
-
-def serve(certificate=None):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    if certificate:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(certificate)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server.server_port
-
-
-def spin(seconds):
-    end = time.monotonic() + seconds
-    context = GLib.MainContext.default()
-    while time.monotonic() < end:
-        if not context.iteration(False):
-            time.sleep(0.005)
-
-
-def web_processes():
-    return [pid for name, pid, _ in measure_ram.report(os.getpid())[1]
-            if name.startswith("WebKitWebProc")]
-
-
-class BrowserTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        (PROFILE / "data" / "pipit").mkdir(parents=True, exist_ok=True)
-        filters = PROFILE / "data" / "pipit" / "filters"
-        filters.mkdir(exist_ok=True)
-        for name, text in (("easylist", "||track.localhost^\n###advert\n/banner-$image\n"),
-                           ("easyprivacy", "")):
-            (filters / f"{name}.txt.gz").write_bytes(gzip.compress(text.encode()))
-        cls.downloads = PROFILE / "Downloads"
-        cls.base = f"http://127.0.0.1:{serve()}"
-        pem = str(PROFILE / "bad.pem")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-                        "-subj", "/CN=wrong.example", "-keyout", pem, "-out", pem + ".crt"],
-                       check=True, capture_output=True)
-        with open(pem, "a", encoding="ascii") as stream:
-            stream.write(Path(pem + ".crt").read_text())
-        cls.tls = f"https://127.0.0.1:{serve(pem)}"
-        cls.app = App()
-        cls.app.register(None)
-        cls.app.hold()
-        cls.me = cls.app.profile("")
-        cls.app.run_line = lambda *a: subprocess.Popen(
-            [sys.executable, "run.py", *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    def setUp(self):
-        self.window = self.app.front or self.app.open_window(self.me)
-        self.tabs = self.window.tabs
-        self.first = self.window.open_tab()
-        for tab in self.tabs.all():
-            if tab is not self.first:
-                self.tabs.close(tab)
-        for window in list(Gtk.Window.list_toplevels()):
-            if window is not self.window:
-                window.close()  # Dialogs left by an earlier test.
-        self.window._stay_bar._domain = ""
-        self.window._stay_bar.update()
-        self.window.present()
-        spin(0.3)
-        requests.clear()
-        if KEYS:
-            window = subprocess.check_output(
-                ["xdotool", "search", "--onlyvisible", "--name", "Pipit"], text=True).split()[-1]
-            subprocess.run(["xdotool", "windowfocus", window, "mousemove", "500", "400"], check=True)
-            spin(0.2)
-
-    def wait(self, test, message="condition", seconds=10):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            if test():
-                return
-            spin(0.05)
-        state = [(t.state, t.uri, t.title) for t in self.tabs.all()]
-        self.fail(f"timed out waiting for {message}; tabs: {state}")
-
-    def open(self, path, title=None, tab=None):
-        tab = tab or self.first
-        uri = path if ":" in path else self.base + path
-        tab.load(uri)
-        title = title or path.strip("/").split("?")[0].capitalize()
-        self.wait(lambda: tab.title == title and not tab.loading, title)
-        return tab
-
-    def xdo(self, *arguments):
-        subprocess.run(["xdotool", *arguments], check=True)
-        spin(0.4)
-
-    def click(self, button=1, control=False):
-        spin(0.4)
-        self.xdo("mousemove", "505", "405")
-        self.xdo("mousemove", "500", "400")
-        if control:
-            self.xdo("keydown", "ctrl", "click", str(button), "keyup", "ctrl")
-        else:
-            self.xdo("click", str(button))
-
-    def popover(self, kind):
-        """The open panel of this kind, wherever it is attached."""
-        def search(widget):
-            if isinstance(widget, kind) and widget.get_visible():
-                return widget
-            child = widget.get_first_child()
-            while child:
-                found = search(child)
-                if found:
-                    return found
-                child = child.get_next_sibling()
-            return None
-        return search(self.app.get_active_window() or self.window)
-
+class BrowserTest(Browser):
     # Navigation
 
     def test_a_start_page_uses_no_web_process(self):
@@ -303,16 +68,25 @@ class BrowserTest(unittest.TestCase):
         self.wait(lambda: not first._showing_error() and not first.loading)
 
     def test_permission_is_asked(self):
-        questions = []
-
-        def refuse(message, _detail, _confirm, _action, cancel):
-            questions.append(message)
-            cancel()
-
-        self.window.ask = refuse
-        self.addCleanup(lambda: self.window.__dict__.pop("ask"))
-        self.open("/where", "Denied")
-        self.assertEqual(questions, ["Allow 127.0.0.1 to know your location?"])
+        question = "127.0.0.1 wants to know your location."
+        self.addCleanup(self.window._refused.clear)
+        self.addCleanup(self.me.settings.choose_for_site, "127.0.0.1", location=None)
+        tab = self.open("/where", "Asking")
+        self.wait(lambda: self.message() == question, "question")
+        self.window.notice.press("Not now")
+        self.wait(lambda: tab.title == "Denied", "refusal")
+        self.assertEqual(self.message(), "")
+        self.open("/where", "Denied")  # The answer lasts until the window closes.
+        self.window._refused.clear()
+        self.open("/where", "Asking")
+        self.wait(self.message, "question")
+        self.window.tabs.open()  # It belongs to its tab.
+        self.assertEqual(self.message(), "")
+        self.tabs.show(tab)
+        self.assertEqual(self.message(), question)
+        self.window.notice.press("Never on this site")
+        self.wait(lambda: tab.title == "Denied", "refusal")
+        self.assertIs(self.me.settings.site("127.0.0.1")["location"], False)
 
     # New tabs
 
@@ -460,17 +234,21 @@ class BrowserTest(unittest.TestCase):
 
     def test_find_in_page(self):
         self.open("/one")
-        self.window._open_find()
-        count = self.window._find_bar._count
-        self.window._find_bar.entry.set_text("TWO")
-        self.wait(lambda: count.get_text() == "1 match", "match")
-        self.window._find_bar.entry.set_text("absent")
-        self.wait(lambda: count.get_text() == "Not found", "no match")
-        self.window._find_bar.close()
-        self.assertIsNone(self.window._find_controller)
+        self.act("find")
+        bar = self.window.find_bar
+        bar.entry.set_text("TWO")
+        self.wait(lambda: bar.count.get_text() == "1 match", "match")
+        bar._case.set_active(True)  # Match capitals
+        self.wait(lambda: bar.count.get_text() == "Not found", "no match with capitals")
+        bar._case.set_active(False)
+        bar.entry.set_text("absent")
+        self.wait(lambda: bar.count.get_text() == "Not found", "no match")
+        bar.close()
+        self.assertIsNone(bar.controller)
 
     def test_zoom_survives_suspension(self):
         tab = self.open("/one")
+        self.addCleanup(tab.set_zoom, 1.0)
         tab.set_zoom(1.5)
         self.window.open_tab()
         tab.suspend()
@@ -499,15 +277,25 @@ class BrowserTest(unittest.TestCase):
         self.assertIs(self.app.front, self.window)
 
     def test_tabs_return_asleep(self):
-        self.app.settings._values["restore_tabs"] = True
-        self.addCleanup(self.app.settings._values.update, restore_tabs=False)
+        self.addCleanup(self.me.settings.__setitem__, "restore_tabs", False)
+        self.me.settings["restore_tabs"] = True
+        other = self.window.open_tab(self.base + "/one")
+        self.wait(lambda: other.title == "One" and not other.loading)
+        self.tabs.pin(other, True)
         self.open("/two")
-        self.me.save_tabs()
-        self.me.restore_tabs(self.window)
-        tab = self.tabs.all()[-1]
+        self.tabs.show(other)
+        self.app.front.close()  # The last window, as when the browser quits
+        self.wait(lambda: not self.me.windows, "end")
+        window = self.app.open_window(self.me)
+        pinned, tab = window.tabs.all()
+        self.assertEqual((pinned.pinned, pinned.title), (True, "One"))
+        self.assertIs(window.tabs.current, pinned)
         self.assertEqual((tab.state, tab.title), (SUSPENDED, "Two"))
-        self.tabs.select(9)
+        window.tabs.select(9)
         self.wait(lambda: tab.state == LIVE and tab.title == "Two" and not tab.loading)
+        self.me.settings["restore_tabs"] = False
+        self.reopen()
+        self.assertEqual([t.state for t in self.app.front.tabs.all()], [EMPTY])
 
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_suggestions(self):
@@ -515,7 +303,7 @@ class BrowserTest(unittest.TestCase):
         self.open("/two")
         self.xdo("key", "ctrl+l")
         self.xdo("type", "one 127")
-        self.assertTrue(self.window.toolbar._suggestions.get_visible())
+        self.assertTrue(self.window.toolbar.entry.suggestions.get_visible())
         self.xdo("key", "Down")
         self.xdo("key", "Return")
         self.wait(lambda: self.first.title == "One", "suggested page")
@@ -548,25 +336,29 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.tabs.all(), [two, one])
         self.assertEqual(self.tabs.sleep_others(), 1)
         self.assertEqual(one.state, SUSPENDED)
-        self.tabs.open_panel()
-        spin(1)
-        panel = self.tabs._panel
-        self.assertIn("MB", panel._memory.get_text())
-        panel._search.set_text("one")
+        panel = self.window.side.open("tabs")
+        panel.search.set_text("one")
         spin(0.5)
-        panel._open_first()
+        panel.open_first()
         self.assertIs(self.tabs.current, one)
         self.tabs.pin(two, False)
+        panel = self.window.side.open("memory")
+        self.wait(lambda: "MB" in panel._total.get_text() and all(
+            "MB" in row._detail.get_text() for row in panel._rows_of.values()), "memory of tabs")
+        self.assertEqual(set(panel._rows_of), {one, two})
+        self.window.side.close()
+        self.assertIsNone(self.window.side.panel)
 
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_tab_menu(self):
         self.open("/one")
-        self.xdo("mousemove", "80", "70")
-        self.xdo("mousemove", "82", "72", "click", "3")
-        spin(0.5)
-        self.xdo("mousemove", "85", "155")
-        self.xdo("mousemove", "87", "157", "click", "1")  # Duplicate
+        label = next(part for part in self.parts(self.window) if isinstance(part, TabLabel))
+        self.press(label, "3")
+        self.choose("Duplicate")
         self.wait(lambda: len(self.tabs.all()) == 2 and self.tabs.current.title == "One")
+        self.press(label, "3")
+        self.choose("Close other tabs")
+        self.wait(lambda: self.tabs.all() == [self.first], "only one tab")
 
     def test_clear_everything(self):
         self.open("/one")
@@ -581,7 +373,7 @@ class BrowserTest(unittest.TestCase):
 
     def test_screenshot(self):
         self.open("/one")
-        self.window._screenshot()
+        self.act("screenshot")
         self.wait((self.downloads / "Screenshot One.png").exists, "picture")
 
     def test_look(self):
@@ -590,18 +382,23 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse(settings.get_property("gtk-application-prefer-dark-theme"))
         self.open("/one")
         self.assertFalse(self.window._bookmarks_bar.get_visible())
-        self.window._toggle_bookmark()
+        self.act("bookmark")
         self.assertTrue(self.window._bookmarks_bar.get_visible())
         spin(0.5)
         self.popover(BookmarkEditor)._remove()
         self.wait(lambda: not self.window._bookmarks_bar.get_visible(), "bookmark to go")
-        for name in ("_show_settings", "_show_help", "_show_history", "_show_bookmarks"):
-            getattr(self.window, name)()
-            spin(0.3)
+        for name in ("settings", "help", "clear-data", "safety-check", "import-data"):
+            before = len(Gtk.Window.list_toplevels())
+            self.act(name)
+            self.assertEqual(len(Gtk.Window.list_toplevels()), before + 1, name)
+        for name in ("tabs", "bookmarks", "later", "history", "downloads", "memory"):
+            self.window.side.open(name)
+            spin(0.1)
+            self.assertEqual(self.window.side.current, name)
+        self.window.side.close()
 
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_bookmark_folders(self):
-        from pipit.ui.bookmarks_window import BookmarksWindow
         marks = self.window.bookmarks
         self.addCleanup(lambda: ([marks.remove(i["url"]) for i in marks.all()],
                                  self.window.apply_layout()))
@@ -611,38 +408,26 @@ class BrowserTest(unittest.TestCase):
                          for n in range(12)])
         self.window.apply_layout()
         spin(0.5)
-        self.xdo("mousemove", "50", "66")
-        self.xdo("mousemove", "52", "68", "click", "1")  # The folder on the bar
-        spin(0.5)
+        self.press(next(iter(self.window._bookmarks_bar)))  # The folder on the bar
         self.xdo("key", "Down")
         self.xdo("key", "Return")
         self.wait(lambda: self.first.title == "Two", "bookmark in a folder")
 
-        window = BookmarksWindow(self.window, marks, self.window.navigate)
-        window.present()
+        panel = self.window.side.open("bookmarks")
+        self.addCleanup(self.window.side.close)
         spin(0.3)
-        window._list.get_row_at_index(0).activate_entry()
-        self.assertEqual(window._folder, ["Work"])
-        self.assertIsNone(window._list.get_row_at_index(2))
+        panel._list.get_row_at_index(0).activate_entry()
+        self.assertEqual(panel._folder, ["Work"])
+        self.assertIsNone(panel._list.get_row_at_index(2))
         marks.change(next(i for i in marks.all() if i["title"] == "One_x"), folder=[])
-        window._enter(["Work", "Deep"])
-        self.assertEqual(window._folder, ["Work"])  # Deep is gone with its last bookmark.
-        window._search.set_text("one_x")
-        self.wait(lambda: window._where.get_text() == "Found")
-        window._list.get_row_at_index(0).activate_entry()
+        panel._enter(["Work", "Deep"])
+        self.assertEqual(panel._folder, ["Work"])  # Deep is gone with its last bookmark.
+        panel.search.set_text("one_x")
+        self.wait(lambda: panel._where.get_text() == "Found")
+        panel._list.get_row_at_index(0).activate_entry()
         self.wait(lambda: self.first.title == "One")
 
     # The bookmarks bar
-
-    def fill_bar(self, *items):
-        marks = self.window.bookmarks
-        marks.add_all([{"url": f"https://{title.lower()}.example", "title": title,
-                        "folder": folder} for title, folder in items])
-        self.addCleanup(lambda: ([marks.remove(i["url"]) for i in marks.all()],
-                                 self.window.show_bookmarks_bar()))
-        self.window.show_bookmarks_bar()
-        spin(0.5)
-        return self.window._bookmarks_bar, marks
 
     def test_bar_uses_the_whole_width(self):
         names = [f"Name{n}" for n in range(60)]
@@ -662,10 +447,10 @@ class BrowserTest(unittest.TestCase):
         self.assertLessEqual(more + more_width, end)
         self.assertGreaterEqual(end_right, bar.get_width() - 1)
         self.assertEqual(bar._rest().get_n_items(), 61 - bar.shown)
-        few = bar.shown
+        few, size = bar.shown, self.window.get_default_size()
         self.window.set_default_size(700, 750)
         self.wait(lambda: bar.shown < few, "fewer in a narrow window")
-        self.window.set_default_size(1100, 750)
+        self.window.set_default_size(*size)
         self.wait(lambda: bar.shown == few, "as many as before")
 
     def test_bar_with_few_bookmarks_has_no_arrow(self):
@@ -678,7 +463,7 @@ class BrowserTest(unittest.TestCase):
         self.open("/one")
         marks = self.window.bookmarks
         self.addCleanup(lambda: [marks.remove(i["url"]) for i in marks.all()])
-        self.window._toggle_bookmark()
+        self.act("bookmark")
         spin(0.4)
         editor = self.popover(BookmarkEditor)
         self.assertEqual(editor.name.get_text(), "One")
@@ -689,12 +474,12 @@ class BrowserTest(unittest.TestCase):
         self.wait(lambda: marks.find(self.base + "/one")["title"] == "My page", "change")
         self.assertEqual(marks.all(), [
             {"url": self.base + "/one", "title": "My page", "folder": ["Reading"]}])
-        self.window._toggle_bookmark()  # Again: edits it, and does not add or remove.
+        self.act("bookmark")  # Again: edits it, and does not add or remove.
         spin(0.4)
         self.assertEqual(len(marks.all()), 1)
         self.popover(BookmarkEditor)._remove()
         self.wait(lambda: not marks.all(), "removal")
-        self.assertEqual(self.window.toolbar.star.get_icon_name(), "non-starred-symbolic")
+        self.assertEqual(self.window.toolbar.star.get_icon_name(), "pipit-star-symbolic")
 
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_dragging_and_right_click_on_the_bar(self):
@@ -774,10 +559,10 @@ class BrowserTest(unittest.TestCase):
         work.bookmarks.add("https://work.example", "W")
         self.assertNotIn("https://work.example", self.me.bookmarks)
         work.settings["search_engine"] = "Bing"
-        work.settings["dark_theme"] = True  # Shared by all
-        self.assertTrue(self.me.settings["dark_theme"])
-        window._show_settings()
-        self.me.settings["dark_theme"] = False
+        work.settings["theme"] = "dark"  # Shared by all
+        self.assertEqual(self.me.settings["theme"], "dark")
+        window.show_settings()
+        self.me.settings["theme"] = "light"
         self.assertEqual(self.me.settings["search_engine"], "DuckDuckGo")
         self.assertNotEqual(work.vault._name, self.me.vault._name)
         self.app.show_profile("")
@@ -828,15 +613,6 @@ class BrowserTest(unittest.TestCase):
         reopen()
         self.assertEqual(visit("/one"), "")
         self.assertFalse(file.exists())
-
-    def reopen(self):
-        """Close the last window of the profile, which ends its logins, and open one."""
-        self.app.front.close()
-        self.wait(lambda: not self.me.windows, "end")
-        spin(0.3)
-        gc.collect()  # WebKit crashed here if objects went in the wrong order.
-        spin(0.2)
-        self.app.open_window(self.me)
 
     def test_page_files_last_until_closing(self):
         from pipit.web import engine
@@ -1031,20 +807,18 @@ class BrowserTest(unittest.TestCase):
         self.addCleanup(lambda: self.window.__dict__.pop("search"))
         tab = self.open("/two")
         tab.view.evaluate_javascript("document.body.style.fontSize='200px'", -1, None, None, None)
-        self.xdo("mousemove", "150", "300", "click", "--repeat", "2", "1")
-        self.xdo("mousemove", "150", "300", "click", "3")
-        spin(0.6)
-        self.xdo("mousemove", "210", "320")
-        self.xdo("mousemove", "212", "321", "click", "1")
+        self.xdo("mousemove", "250", "300", "click", "--repeat", "2", "1")
+        self.xdo("mousemove", "250", "300", "click", "3")
+        spin(0.4)
+        self.choose("Search for Selected Text")
         self.wait(lambda: searched == ["two"], "search")
 
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_link_menu(self):
         self.open("/click?/two", "Click")
         self.click(3)
-        spin(0.6)
-        self.xdo("mousemove", "570", "450")
-        self.xdo("mousemove", "572", "451", "click", "1")  # Below "Open Link"
+        spin(0.4)
+        self.choose("Open Link in New Tab")
         self.wait(lambda: [t.title for t in self.tabs.all()] == ["Click", "Two"], "new tab")
         self.assertIs(self.tabs.current, self.first)
 
@@ -1148,85 +922,6 @@ class BrowserTest(unittest.TestCase):
 
     # Saved passwords
 
-    def script(self, code):
-        found = []
-        view = self.tabs.current.view
-        view.evaluate_javascript(
-            code, -1, None, None, None,
-            lambda v, r: found.append(v.evaluate_javascript_finish(r).to_string()))
-        self.wait(lambda: found, "script")
-        return found[0]
-
-    def type_at(self, selector, text, *keys):
-        spin(0.3)
-        x, y = self.script(f"var b=document.querySelector('{selector}').getBoundingClientRect();"
-                           "(b.x+b.width/2)+' '+(b.y+b.height/2)").split()
-        found, point = self.tabs.current.view.compute_point(
-            self.window, Graphene.Point().init(float(x), float(y)))
-        self.xdo("mousemove", str(int(point.x)), str(int(point.y)), "click", "1")
-        if text:
-            self.xdo("type", text)
-        for key in keys:
-            self.xdo("key", key)
-
-    def answer_prompt(self, *keys):
-        """Type into Ubuntu's own password prompt, a separate program."""
-        def prompt():
-            out = subprocess.run(["xdotool", "search", "--onlyvisible", "--class", "gcr-prompter"],
-                                 capture_output=True, text=True, check=False).stdout.split()
-            return out and out[-1]
-        self.wait(prompt, "Ubuntu's password prompt")
-        spin(0.7)
-        self.xdo("windowfocus", prompt())
-        for key in keys:
-            self.xdo(*(("key", key) if key in ("Tab", "Return", "Escape") else ("type", key)))
-        self.wait(lambda: not prompt(), "prompt to close")
-
-    def refocus(self):
-        window = subprocess.check_output(
-            ["xdotool", "search", "--onlyvisible", "--name", "Pipit"], text=True).split()[-1]
-        self.xdo("windowfocus", window)
-
-    def unlock(self, password="main-pw"):
-        done = []
-        self.me.vault.unlock(lambda *a: done.append(a))
-        if password:
-            self.answer_prompt(password, "Return")
-        else:
-            self.answer_prompt("Escape")
-        self.wait(lambda: done, "unlocking")
-        self.refocus()
-        return done[0]
-
-    def make_vault(self, vault=None):
-        vault = vault or self.me.vault
-        if vault.unlocked:
-            return
-        states = []
-        vault.check(lambda *a: states.append(a))
-        self.wait(lambda: states, "keyring")
-        if states[0][0] == "new":
-            done = []
-            vault.unlock(lambda *a: done.append(a))
-            self.answer_prompt("main-pw", "Tab", "main-pw", "Return")
-            self.wait(lambda: done, "new keyring")
-            self.assertEqual(done, [(True, "")])
-            self.refocus()
-        else:
-            self.assertEqual(self.unlock(), (True, ""))
-
-    def save(self, logins):
-        done = []
-        self.me.vault.save({Key(*k): v for k, v in logins.items()}, lambda *a: done.append(a))
-        self.wait(lambda: done, "saving")
-        self.assertEqual(done, [(len(logins), "")])
-
-    def saved(self, key):
-        done = []
-        self.me.vault.password(key, lambda *a: done.append(a[0]))
-        self.wait(lambda: done, "reading a password")
-        return done[0]
-
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_passwords_save_lock_and_fill(self):
         self.make_vault()
@@ -1268,7 +963,7 @@ class BrowserTest(unittest.TestCase):
         values = "[...document.querySelectorAll('input')].map(i=>i.value).join('|')"
         spin(0.5)
         self.assertEqual(self.script(values), "|")
-        self.window.logins.fill(key)
+        self.window.logins.fill(key, (self.tabs.current, self.window.logins.origin()))
         self.wait(lambda: self.script(values) == "typed-user|typed-secret", "filled in")
         self.assertFalse(self.first.can_suspend())
         self.type_at("[type=password]", "", "Return")
@@ -1360,7 +1055,7 @@ class BrowserTest(unittest.TestCase):
         private.close()
         self.refocus()
         self.open("/signup")
-        logins.create()
+        logins.create((self.tabs.current, logins.origin()))
         self.wait(bar.get_visible, "offer for a new password")
         first, second = self.script("[...document.querySelectorAll('[type=password]')]"
                                     ".map(i=>i.value).join(' ')").split()
@@ -1439,10 +1134,10 @@ class BrowserTest(unittest.TestCase):
 
     def test_z_clear_data(self):
         self.open("/one")
-        messages = []
-        self.window._clear_data(messages.append)
-        self.wait(lambda: messages)
-        self.assertEqual(messages, ["Cleared"])
+        done = []
+        self.window.clear_data(done.append)
+        self.wait(lambda: done)
+        self.assertEqual(done, [True])
         self.assertEqual(self.me.history.recent(), [])
 
     def test_zz_closing_last_tab_closes_window(self):

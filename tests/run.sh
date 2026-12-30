@@ -4,7 +4,7 @@
 # press real keys; without them a window opens and those tests are skipped.
 # Arguments pick browser tests by name: tests/run.sh -k suspend -k download
 cd "$(dirname "$0")/.." || exit 1
-python3 -m unittest tests.test_core || exit 1
+python3 -m unittest tests.test_core tests.test_core_tools || exit 1
 
 profile=$(mktemp -d)
 display=""
@@ -37,4 +37,4 @@ if [ "$(command -v Xvfb xdotool | wc -l)" = 2 ]; then
 fi
 export GTK_A11Y=none
 dbus-run-session --config-file="$profile/bus.conf" -- \
-    timeout 240 python3 -m unittest -v tests.test_browser "$@"
+    timeout 600 python3 -m unittest -v tests.test_browser tests.test_features "$@"

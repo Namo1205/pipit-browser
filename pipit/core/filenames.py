@@ -17,6 +17,25 @@ def sanitise(name):
     return stem.encode()[:room].decode(errors="ignore") + extension
 
 
+PROGRAMS = frozenset((  # Packages, scripts, programs of Windows, and pages that can run scripts
+    "deb udeb rpm run bin out elf appimage snap flatpakref flatpakrepo flatpak iso iso9660 img "
+    "fd qd sqsh remmina oxt apk desktop service "
+    "sh bash zsh csh ksh fish py pyc pyw pyz pl rb php lua tcl jar jnlp js mjs "
+    "exe msi msix bat cmd com ps1 vbs vbe wsf hta scr pif msp chm hlp gadget inf cpl lnk url reg "
+    "html htm xhtml xht shtml mhtml mht svg").split())
+
+
+def is_program(name):
+    """Could opening this file change the computer?"""
+    return os.path.splitext(name)[1][1:].lower() in PROGRAMS
+
+
+def kind(name):
+    """The ending of a file that may open by itself, such as "pdf". Empty for programs."""
+    ending = os.path.splitext(name)[1][1:].lower()
+    return ending if ending.isalnum() and len(ending) <= 10 and not is_program(name) else ""
+
+
 def split(name):
     """Split off the extension, keeping pairs such as `.tar.gz` together."""
     stem, extension = os.path.splitext(name)

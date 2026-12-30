@@ -260,26 +260,37 @@ class SettingsTest(FileTest):
         path = self.dir / "s.json"
         settings = Settings(path)
         settings["search_engine"] = "Google"
-        settings.remember_site("a.com", {"javascript": False})
+        settings["keywords"] = {"x": "https://x.example/%s"}
+        settings.choose_for_site("a.com", javascript=False, zoom=125, camera=True)
+        settings.choose_for_site("a.com", camera=None)
+        settings.choose_for_site("b.com", popups=True)
+        settings.forget_site("b.com")
         again = Settings(path)
         self.assertIn("google", again.search_url)
-        self.assertEqual(again.site("a.com"), {"javascript": False})
+        self.assertEqual(again["keywords"], {"x": "https://x.example/%s"})
+        self.assertEqual(again.sites(), {"a.com": {"javascript": False, "zoom": 125}})
         storage.save(path, {"search_engine": "Nope", "suspend_minutes": -5,
                             "block_ads": "yes", "sites": [1]})
         bad = Settings(path)
         self.assertEqual(bad["search_engine"], "DuckDuckGo")
         self.assertEqual(bad["suspend_minutes"], 1)
         self.assertIs(bad["block_ads"], True)
-
+        storage.save(path, {"dark_theme": True, "accent": "Pink", "startup_pages": [1, "a"],
+                            "sites": {"a.com": {"zoom": 9000, "camera": 1}}})
+        old = Settings(path)  # From before version 2
+        self.assertEqual((old["theme"], old["accent"], old["startup_pages"], old.sites()),
+                         ("dark", "Lake", ["a"], {}))
+        old["languages"].append("de")
+        self.assertEqual(Settings(path)["languages"], [])
 
     def test_profiles_share_some_settings(self):
         first = Settings(self.dir / "first.json")
         other = Settings(self.dir / "other.json", first)
-        other["dark_theme"] = True
+        other["theme"] = "dark"
         other["search_engine"] = "Bing"
-        self.assertTrue(Settings(first.path)["dark_theme"])
+        self.assertEqual(Settings(first.path)["theme"], "dark")
         self.assertEqual(first["search_engine"], "DuckDuckGo")
-        self.assertTrue(other.private_copy()["dark_theme"])
+        self.assertEqual(other.private_copy()["theme"], "dark")
 
     def test_own_search_address(self):
         settings = Settings(self.dir / "s.json")

@@ -1,11 +1,10 @@
 """Window that brings data over from other browsers."""
 
-import threading
+from gi.repository import GLib, Gtk
 
-from gi.repository import Gdk, GLib, Gtk
-
+from .. import background
 from ..core import logins, other_browsers
-from .widgets import box, label
+from .widgets import as_dialog, box, label
 
 STEPS = (
     ("Chrome, Chromium, Brave",
@@ -51,10 +50,7 @@ class ImportData(Gtk.Window):
         self.set_child(Gtk.ScrolledWindow(
             child=content, hscrollbar_policy=Gtk.PolicyType.NEVER,
             propagate_natural_height=True, max_content_height=640))
-        keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda _c, key, *_: key == Gdk.KEY_Escape
-                     and (self.close() or True))
-        self.add_controller(keys)
+        as_dialog(self)
 
     # Bookmarks and history
 
@@ -68,16 +64,16 @@ class ImportData(Gtk.Window):
         button.set_label("Reading…")
 
         def work():
-            found = None
+            found, icons = None, {}
             try:
                 found = other_browsers.read(profile)
                 icons = other_browsers.icons(profile, [b["url"] for b in found[0]])
             except Exception as error:  # Any damaged or unknown file format.
                 print(f"pipit: could not read {profile.folder}: {error}")
-                icons = {}
-            GLib.idle_add(finished, found, icons)
+            return found, icons
 
-        def finished(found, icons):
+        def finished(result):
+            found, icons = result
             if found is None:
                 button.set_label("Could not be read")
             else:
@@ -88,9 +84,8 @@ class ImportData(Gtk.Window):
                 self._parent.bookmarks_changed()
                 folders = f", {moved} put in folders" if moved else ""
                 button.set_label(f"{bookmarks} bookmarks{folders}, {pages} pages added")
-            return GLib.SOURCE_REMOVE
 
-        threading.Thread(target=work, daemon=True).start()
+        background.start(work, finished)
 
     # Passwords
 

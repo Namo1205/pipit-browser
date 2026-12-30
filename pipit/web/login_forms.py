@@ -8,6 +8,7 @@ import json
 
 from gi.repository import GLib
 
+from .detail_forms import PURPOSE
 from .reader import WORLD
 
 MESSAGE = "pipitLogin"
@@ -27,20 +28,29 @@ const userFieldFor = password => {
 const looksLikeUser = field => isText(field) && (field.type === 'email'
     || /user|email/.test(field.autocomplete)
     || /user|login|e-?mail/i.test(field.name + ' ' + field.id));
+// Not the digits on the back of a card, nor codes that are good for one use only.
+const CODE = new RegExp('cvc|cvv|security.?code|card.?code|one.?time|2fa|'
+    + '(^|[^a-z])(csc|t?otp)|(csc|otp)($|[^a-z])', 'i');
+const isCode = field => /cc-csc|one-time-code/.test(field.getAttribute('autocomplete'))
+    || CODE.test(field.name) || CODE.test(field.id);
 """
 
-# Reports that a login field is in use, and a login once it is sent. Pages
-# without a real form count as sent when the password field goes away.
+# Reports that a login field is in use, or one for an address or a card, and a
+# login once it is sent. Pages without a real form count as sent when the
+# password field goes away.
 WATCH = """
 if (window === top) (() => {
-""" + _COMMON + """
-const post = message => webkit.messageHandlers.%s.postMessage(
-    JSON.stringify({origin: location.origin, ...message}));
+""" + PURPOSE + _COMMON + """
+// 'null' for uploads that a site keeps apart from itself. Their address looks like the site's.
+const post = message => self.origin !== 'null' && webkit.messageHandlers.@MESSAGE@.postMessage(
+    JSON.stringify({origin: self.origin, ...message}));
 const known = new Set();
+const secrets = () => [...document.querySelectorAll('input[type=password]')]
+    .filter(f => !isCode(f));
 let lastUser = '', waiting = null, timer = 0, sent = '';
 
 const typed = () => {
-    const fields = new Set([...document.querySelectorAll('input[type=password]'), ...known]);
+    const fields = new Set([...secrets(), ...known]);
     const filled = [...fields].filter(f => f.isConnected && f.value);
     if (!filled.length)
         return null;
@@ -67,7 +77,7 @@ const wait = () => {
         return;
     let left = 20;
     timer = setInterval(() => {
-        if (![...document.querySelectorAll('input[type=password]'), ...known].some(shown))
+        if (![...secrets(), ...known].some(shown))
             send(waiting);
         else if (!--left)
             clearInterval(timer), waiting = null;
@@ -75,11 +85,15 @@ const wait = () => {
 };
 addEventListener('focusin', event => {
     const field = event.composedPath()[0];
+    const kind = field instanceof HTMLElement && kindOf(field);
+    if (kind)
+        post({kind});
     if (!(field instanceof HTMLInputElement))
         return;
-    if (field.type === 'password')
+    const secret = field.type === 'password' && !isCode(field);
+    if (secret)
         known.add(field);
-    if (field.type === 'password' || looksLikeUser(field))
+    if (secret || looksLikeUser(field) && !kind)
         post({kind: 'field'});
 }, true);
 addEventListener('input', event => {
@@ -99,11 +113,11 @@ addEventListener('click', event => {
 }, true);
 addEventListener('pagehide', () => waiting && send(waiting));
 })();
-""" % MESSAGE
+""".replace("@MESSAGE@", MESSAGE)
 
 # Checks the address again at the moment of filling, in case the page moved on.
 _FILL = _COMMON + """
-if (window !== top || location.origin !== origin)
+if (window !== top || self.origin !== origin)
     return 'moved';
 const put = (field, value) => {
     field.focus();
@@ -113,7 +127,7 @@ const put = (field, value) => {
 };
 const active = document.activeElement;
 const all = [...document.querySelectorAll('input')].filter(f => shown(f) && !f.readOnly);
-const passwords = all.filter(f => f.type === 'password');
+const passwords = all.filter(f => f.type === 'password' && !isCode(f));
 if (fresh) {
     const wanted = passwords.filter(f => f.autocomplete !== 'current-password');
     wanted.forEach(f => put(f, password));
@@ -141,7 +155,7 @@ def read_message(value):
     try:
         message = json.loads(value.to_string())
         if all(isinstance(text, str) for text in message.values()) and (
-                message["kind"] == "field" or message["kind"] == "sent"
+                message["kind"] in ("field", "address", "card") or message["kind"] == "sent"
                 and message["password"] and len(message["password"]) <= 1000
                 and len(message["username"]) <= 500):
             return message

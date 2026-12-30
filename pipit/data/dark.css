@@ -1,10 +1,9 @@
-@define-color pipit_bg #1c2125;
+@define-color pipit_bg mix(#1b2024, @pipit_accent, 0.03);
 @define-color pipit_surface #282e33;
 @define-color pipit_text #e8edf0;
-@define-color pipit_muted #a3b0ba;
-@define-color pipit_border #3d474e;
-@define-color pipit_accent #6fbcd6;
-@define-color pipit_soft #23404b;
+@define-color pipit_muted #a8b5be;
+@define-color pipit_border mix(#3a434a, @pipit_accent, 0.05);
+@define-color pipit_soft mix(#282e33, @pipit_accent, 0.24);
 @define-color pipit_danger #ff9d94;
 @define-color pipit_notice #4a3b10;
 @define-color pipit_notice_text #ffedb8;

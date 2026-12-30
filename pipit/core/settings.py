@@ -1,5 +1,7 @@
 """User settings and per-site choices."""
 
+from urllib.parse import quote
+
 from . import paths, storage
 
 SEARCH_ENGINES = {
@@ -11,37 +13,124 @@ SEARCH_ENGINES = {
     "Ecosia": "https://www.ecosia.org/search?q={query}",
     "Wikipedia": "https://en.wikipedia.org/w/index.php?search={query}",
 }
+# Sites that can write the email of a mailto: link, with the addresses they give to browsers.
+MAIL_SITES = {
+    "Gmail": "https://mail.google.com/mail/?extsrc=mailto&url=%s",
+    "Outlook": "https://outlook.live.com/mail/deeplink/compose?to=%s",
+    "Outlook for work": "https://outlook.office.com/mail/deeplink/compose?to=%s",
+    "Yahoo Mail": "https://compose.mail.yahoo.com/?To=%s",
+}
 CUSTOM = "My own"
 
 DEFAULTS = {
+    # Look
+    "theme": "light",
+    "accent": "Lake",
+    "vertical_tabs": False,
+    "side_rail": True,
+    "side_right": False,
+    "bookmarks_bar": True,
+    "home_button": False,
+    "home_page": "",
+    "toolbar_buttons": [],  # Names of actions: see ui/menu.py
+    "tab_previews": True,
+    "start_ground": "Plain",
+    "start_parts": ["sites", "later", "memory", "tips"],
+    "start_picture": False,  # The user's own: see ui/start_page.py
+    # Pages
+    "default_zoom": 100,
+    "font_family": "",
+    "font_size": 16,
+    "minimum_font_size": 0,
+    "languages": [],
+    "autoplay": "allow",
+    "spell_check": True,
+    "offer_translation": True,
+    "languages_read": [],  # Besides `languages`: pages in these need no translation.
+    "focus_outline": False,
+    "swipe_back": False,
+    "mail_site": "",  # Ubuntu's mail program
+    "custom_mail": "",
+    "reading_font": "serif",
+    "reading_size": 19,
+    "reading_ground": "like Pipit",
+    "reading_space": 165,  # Between lines, in percent of the size
+    # Search and start
     "search_engine": "DuckDuckGo",
     "custom_search": "",
+    "keywords": {},
+    "online_suggestions": False,
+    "restore_tabs": False,
+    "startup_pages": [],
+    # Memory
     "suspend_enabled": True,
     "suspend_minutes": 10,
-    "awake_tabs": 2,
+    "awake_tabs": 1,
+    "memory_goal": 0,
+    "battery_saver": True,
     "low_memory_graphics": True,
+    # Privacy and safety
+    "stay_signed_in": False,
+    "offer_passwords": True,
+    "offer_details": True,
     "block_ads": True,
     "blocklist_url": "",
-    "stay_signed_in": False,
-    "restore_tabs": False,
     "update_filters": False,
-    "dark_theme": False,
-    "vertical_tabs": False,
-    "bookmarks_bar": True,
-    "offer_passwords": True,
-    "spell_check": True,
-    "default_zoom": 100,
+    "warn_dangerous": True,
+    "never_ask": [],  # What no site may ask for: names of PERMISSIONS in window.py
+    # Downloads and updates
     "downloads_folder": "",
     "ask_download": False,
+    "open_pdf": True,
+    "open_kinds": [],  # Files to open when they are finished: see filenames.kind
     "check_updates": True,
 }
 # These concern the whole program, so every profile uses those of the first one.
-SHARED = ("low_memory_graphics", "blocklist_url", "update_filters", "dark_theme", "check_updates")
+SHARED = ("low_memory_graphics", "blocklist_url", "update_filters", "theme", "accent",
+          "check_updates", "memory_goal", "battery_saver", "warn_dangerous")
+CHOICES = {
+    "theme": ("light", "dark", "system"),
+    "accent": ("Lake", "Moss", "Plum", "Berry", "Clay", "Slate"),
+    "search_engine": (*SEARCH_ENGINES, CUSTOM),
+    "mail_site": ("", *MAIL_SITES, CUSTOM),
+    "autoplay": ("allow", "silent", "never"),
+    "reading_font": ("serif", "sans-serif"),
+    "reading_ground": ("like Pipit", "light", "sepia", "dark"),
+    "start_ground": ("Plain", "Dawn", "Meadow", "Sea", "Dusk", "Night"),
+}
+LIMITS = {"suspend_minutes": (1, 240), "awake_tabs": (0, 50), "default_zoom": (50, 300),
+          "font_size": (9, 40), "minimum_font_size": (0, 30), "memory_goal": (0, 64000),
+          "reading_size": (14, 34), "reading_space": (120, 240)}
 
 # Signing in to one of these also signs in to the others.
 SAME_LOGIN = {"google.com": ("youtube.com",)}
 
-SITE_KEYS = ("images", "javascript", "blocking")
+# What can be chosen for one site: yes or no, or not at all for the usual.
+SITE_KEYS = ("images", "javascript", "blocking", "sleep", "popups", "sound", "camera",
+             "microphone", "location", "notifications")
+
+
+def _checked(key, value):
+    """A stored value if it is usable, or the default."""
+    default = DEFAULTS[key]
+    if type(value) is not type(default) or value not in CHOICES.get(key, (value,)):
+        return default.copy() if isinstance(default, (list, dict)) else default
+    if key in LIMITS:
+        return min(max(value, LIMITS[key][0]), LIMITS[key][1])
+    if isinstance(default, list):
+        return [text for text in value if isinstance(text, str)]
+    if isinstance(default, dict):
+        return {k: v for k, v in value.items() if isinstance(v, str)}
+    return value
+
+
+def _site(choices):
+    """The usable choices for a site."""
+    found = {k: choices[k] for k in SITE_KEYS if isinstance(choices.get(k), bool)}
+    zoom = choices.get("zoom")
+    if isinstance(zoom, int) and not isinstance(zoom, bool) and 30 <= zoom <= 400:
+        found["zoom"] = zoom  # In percent
+    return found
 
 
 def _texts(value):
@@ -54,16 +143,9 @@ class Settings:
         self._first = first
         self.path = path or paths.config_dir() / "settings.json"
         stored = storage.load(self.path, {})
-        self._values = dict(DEFAULTS)
-        for key, default in DEFAULTS.items():
-            if type(stored.get(key)) is type(default):
-                self._values[key] = stored[key]
-        if self._values["search_engine"] not in (*SEARCH_ENGINES, CUSTOM):
-            self._values["search_engine"] = DEFAULTS["search_engine"]
-        self._values["suspend_minutes"] = min(
-            max(self._values["suspend_minutes"], 1), 240)
-        self._values["awake_tabs"] = min(max(self._values["awake_tabs"], 0), 50)
-        self._values["default_zoom"] = min(max(self._values["default_zoom"], 50), 300)
+        if stored.get("dark_theme") is True:  # Until version 1.6.2
+            stored.setdefault("theme", "dark")
+        self._values = {key: _checked(key, stored.get(key)) for key in DEFAULTS}
         sites = stored.get("sites")
         self._password_sites = _texts(stored.get("password_sites"))
         self._never_save = _texts(stored.get("never_save_passwords"))
@@ -71,9 +153,8 @@ class Settings:
         self._sign_out = _texts(stored.get("sign_out_sites"))
         self._sites = {}
         for host, choices in (sites.items() if isinstance(sites, dict) else ()):
-            if isinstance(choices, dict):
-                self._sites[host] = {k: v for k, v in choices.items()
-                                     if k in SITE_KEYS and isinstance(v, bool)}
+            if isinstance(choices, dict) and _site(choices):
+                self._sites[host] = _site(choices)
 
     def __getitem__(self, key):
         return self._first[key] if self._first and key in SHARED else self._values[key]
@@ -87,6 +168,10 @@ class Settings:
             self._values[key] = value
             self.save()
 
+    def put_checked(self, key, value):
+        """For a value from a file, which may be anything."""
+        self[key] = _checked(key, value)
+
     @property
     def search_url(self):
         own = self["custom_search"]
@@ -94,17 +179,33 @@ class Settings:
             return own.replace("{", "%7B").replace("}", "%7D").replace("%s", "{query}")
         return SEARCH_ENGINES.get(self["search_engine"], SEARCH_ENGINES["DuckDuckGo"])
 
+    def mail_page(self, link):
+        """Where to write the email of a mailto: link. Empty for Ubuntu's mail program."""
+        page = self["custom_mail"] if self["mail_site"] == CUSTOM else \
+            MAIL_SITES.get(self["mail_site"], "")
+        return page.replace("%s", quote(link, safe="")) \
+            if page.startswith("https://") and "%s" in page else ""
+
     def site(self, host):
         """Remembered choices for a host; an empty dict if there are none."""
         return dict(self._sites.get(host, {}))
 
-    def remember_site(self, host, choices):
-        """Replace the remembered choices for a host; none removes it."""
+    def choose_for_site(self, host, **choices):
+        """Remember some choices for a host. None goes back to the usual."""
         if not host:
             return
-        self._sites[host] = {k: bool(choices[k]) for k in SITE_KEYS if k in choices}
+        self._sites[host] = _site({**self.site(host), **choices})
         if not self._sites[host]:
             del self._sites[host]
+        self.save()
+
+    def sites(self):
+        """All hosts with remembered choices."""
+        return {host: dict(choices) for host, choices in sorted(self._sites.items())}
+
+    def forget_site(self, host):
+        self._sites.pop(host, None)
+        self._never_save.discard(host)
         self.save()
 
     def knows_password_site(self, domain):
@@ -117,6 +218,10 @@ class Settings:
     def offers_password(self, domain):
         """May Pipit ask to save a password typed on this site?"""
         return self["offer_passwords"] and domain not in self._never_save
+
+    @property
+    def never_save_sites(self):
+        return frozenset(self._never_save)
 
     def never_save_password(self, domain):
         self._never_save.add(domain)

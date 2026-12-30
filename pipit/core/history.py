@@ -65,6 +65,26 @@ class History:
                 break
         return found
 
+    def find(self, text, count=20):
+        """Pages that match, those visited often and lately first."""
+        words = text.lower().split()
+        found, now = {}, time.time()
+        for item in self._items:
+            url = item["url"]
+            if url not in found and not all(
+                    word in f"{item['title']} {url}".lower() for word in words):
+                continue
+            age = max(now - item["time"], 0) / 86400  # Days
+            _old, score = found.get(url, (None, 0))
+            found[url] = item, score + 1 / (1 + age / 7)
+        best = sorted(found.values(), key=lambda pair: -pair[1])[:count]
+        return [item for item, _score in best]
+
+    def hosts(self):
+        """Sites, the most visited first."""
+        visits = Counter(host_of(item["url"]) for item in self._items)
+        return [host for host, _count in visits.most_common(500) if host]
+
     def top(self, count):
         """The most visited sites: [{"name", "url"}], one per host."""
         visits, pages = Counter(), {}
@@ -79,6 +99,19 @@ class History:
     def remove(self, url):
         self._items = [item for item in self._items if item["url"] != url]
         self.dirty = True
+
+    def remove_host(self, host):
+        self._items = [item for item in self._items if host_of(item["url"]) != host]
+        self.dirty = True
+
+    def remove_since(self, when):
+        """Forget what was visited after a moment. 0 forgets everything."""
+        self._items = [item for item in self._items if item["time"] < when]
+        self.dirty = True
+        self.flush()
+
+    def hosts_since(self, when):
+        return {host_of(item["url"]) for item in self._items if item["time"] >= when} - {""}
 
     def urls(self):
         return {item["url"] for item in self._items}
@@ -107,6 +140,9 @@ class NoHistory(History):
         pass
 
     def remove(self, url):
+        pass
+
+    def remove_host(self, host):
         pass
 
     def flush(self):

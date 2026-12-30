@@ -1,10 +1,12 @@
 """Downloads: where files go, and what state they are in."""
 
 import os
+import time
+from urllib.parse import unquote, urlsplit
 
 from gi.repository import Gio, GLib, GObject, Gtk
 
-from ..core import filenames
+from ..core import address, dangerous, filenames
 
 ACTIVE, DONE, FAILED, CANCELLED = "active", "done", "failed", "cancelled"
 
@@ -29,13 +31,19 @@ class Item(GObject.Object):
         self.state = ACTIVE
         self.error = ""
         self.path = ""
+        self.open_when_done, self.open_by_kind = False, True
+        self.may_save = lambda: True  # Or it waits for `go_on`: see Window.may_save
+        self._suggested = ""
         self.view = download.get_web_view()
+        request = download.get_request()
+        self.url = request.get_uri() if request else ""
+        self.received = self.total = self.speed = 0  # Bytes, and bytes in a second
+        self._mark = time.monotonic(), 0  # When the speed was last worked out
         self._download = download
         self._taken = taken
-        self._percent = -1
         download.set_allow_overwrite(False)
         download.connect("decide-destination", self._on_destination)
-        download.connect("notify::estimated-progress", self._on_progress)
+        download.connect("received-data", self._on_data)
         download.connect("failed", self._on_failed)
         download.connect("finished", self._on_finished)
 
@@ -51,7 +59,26 @@ class Item(GObject.Object):
         if self.state == ACTIVE:
             self._end(CANCELLED).cancel()
 
+    def go_on(self, allowed):
+        """The user has answered whether the page may save this."""
+        if self.state == ACTIVE:
+            if allowed:
+                self.may_save = lambda: True
+                self._on_destination(self._download, self._suggested)
+            else:
+                self.cancel()
+
     def _on_destination(self, download, suggested):
+        self._suggested = suggested
+        if not self.may_save():
+            return True
+        if self._settings["warn_dangerous"] and dangerous.lists(address.host_of(self.url)):
+            self._end(FAILED, "It comes from a site on the list of dangerous sites").cancel()
+            return True
+        if self.url.startswith("blob:webkit-pdfjs-viewer:") and self.view:
+            # The viewer calls every file "document.pdf".
+            name = unquote(urlsplit(self.view.get_uri() or "").path).rpartition("/")[2]
+            suggested = name if name.lower().endswith(".pdf") else suggested
         place = folder(self._settings)
         try:
             os.makedirs(place, exist_ok=True)
@@ -69,6 +96,8 @@ class Item(GObject.Object):
 
     def _save_as(self, path):
         self.path = path
+        self.open_when_done |= self.open_by_kind and filenames.kind(path) in filter(
+            None, self._settings["open_kinds"])
         self._download.set_destination(path)
         self.emit("changed")
 
@@ -91,10 +120,17 @@ class Item(GObject.Object):
         Gtk.FileDialog(title="Save file", initial_file=Gio.File.new_for_path(path)).save(
             window if isinstance(window, Gtk.Window) else None, None, chosen)
 
-    def _on_progress(self, *_):
-        percent = int(self.progress * 100)
-        if percent != self._percent:
-            self._percent = percent
+    def _on_data(self, download, count):
+        """Runs for every piece, so it reports only four times in a second."""
+        self.received += count
+        then, before = self._mark
+        passed = time.monotonic() - then
+        if passed >= 0.25:
+            now = (self.received - before) / passed
+            self.speed = now if not self.speed else self.speed * 0.7 + now * 0.3
+            self._mark = time.monotonic(), self.received
+            response = download.get_response()
+            self.total = response.get_content_length() if response else 0
             self.emit("changed")
 
     def _on_failed(self, _download, error):
@@ -107,10 +143,15 @@ class Item(GObject.Object):
 
     def _end(self, state, error=""):
         download, self._download = self._download, None
-        self.view = None
+        self.view = self._taken = self.may_save = None  # Both would keep the web engine alive.
         self.state, self.error = state, error
         self.emit("changed")
         return download
+
+    def entry(self):
+        """For the list of finished downloads: see core/lists.py."""
+        return {"url": self.url, "path": self.path or self.url, "time": int(time.time()),
+                "size": self.received, "state": self.state, "error": self.error}
 
 
 class Downloads(GObject.Object):
@@ -118,9 +159,12 @@ class Downloads(GObject.Object):
 
     def __init__(self, session, settings):
         super().__init__()
-        self._settings = settings
+        self._settings, self._session = settings, session
         self.items = []
         session.connect("download-started", self._on_started)
+
+    def start(self, uri):
+        self._session.download_uri(uri)
 
     def active(self):
         return [item for item in self.items if item.state == ACTIVE]

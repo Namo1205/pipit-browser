@@ -1,5 +1,9 @@
 """Rules for choosing which tabs to suspend. No GTK here."""
 
+from pathlib import Path
+
+POWER = "/sys/class/power_supply"
+
 
 def choose(tabs, now, idle_seconds, low_memory, keep=None, minimum_idle=30, settle=60):
     """Return the tabs to suspend.
@@ -37,3 +41,21 @@ def memory_is_low(meminfo, fraction=0.08):
     if len(values) < 2 or not values["MemTotal"]:
         return False
     return values["MemAvailable"] < values["MemTotal"] * fraction
+
+
+def on_battery(folder=POWER):
+    """True if there is a plug for this computer and it gives no power."""
+    states = []
+    for path in Path(folder).glob("*/online"):
+        try:
+            kind = (path.parent / "type").read_text(encoding="ascii").strip()
+            if kind in ("Mains", "USB"):
+                states.append(path.read_text(encoding="ascii").strip())
+        except (OSError, ValueError):
+            pass
+    return bool(states) and not any(state in ("1", "2") for state in states)
+
+
+def idle_minutes(usual, saving):
+    """On battery tabs go to sleep in a third of the time, but not under two minutes."""
+    return max(usual / 3, min(usual, 2)) if saving else usual

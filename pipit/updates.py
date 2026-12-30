@@ -17,6 +17,7 @@ from . import __version__
 from .core import paths, storage
 
 RELEASES = "https://github.com/Namo1205/pipit-browser/releases"
+ISSUES = "https://github.com/Namo1205/pipit-browser/issues"
 WEBSITE = "https://namo1205.github.io/pipit-browser/#install"
 INSTALLED = "/usr/lib/pipit-browser/"
 TOOL = Path(__file__).with_name("update_tool.py")
@@ -24,10 +25,20 @@ FIRST_SECONDS, REPEAT_SECONDS = 30, 3600
 READY, WORKING, DONE, FAILED = "ready", "working", "done", "failed"
 
 
+def is_installed():
+    """Not when run from its source, so that development contacts and counts nobody."""
+    return str(TOOL).startswith(INSTALLED)
+
+
 def newer(version):
     def numbers(text):
         return [int(part) for part in text.split(".")]
     return numbers(version) > numbers(__version__)
+
+
+def is_other(before):
+    """Was the version used `before` more than small fixes away from this one?"""
+    return before.rpartition(".")[0] != __version__.rpartition(".")[0]
 
 
 def file_for(memory, day):
@@ -70,14 +81,18 @@ class Updates:
         self._path = paths.data_dir() / "updates.json"
         self._memory = storage.load(self._path, {})
         self._checking = False
+        used = self._memory.get("used", "")
+        self.fresh = bool(self._memory) and is_other(used)  # Tell what the new version can do
+        if used != __version__:
+            self._memory["used"] = __version__
+            storage.save(self._path, self._memory)
         self.version = ""  # The newer version, if there is one
         self.state = READY
         self.error = ""
         self._read_offer()
 
     def start(self):
-        """Only the installed package checks, so that development is not counted."""
-        if str(TOOL).startswith(INSTALLED):
+        if is_installed():
             GLib.timeout_add_seconds(FIRST_SECONDS, lambda: self.check_daily() and False)
             GLib.timeout_add_seconds(REPEAT_SECONDS, lambda: self.check_daily() or True)
 
@@ -85,6 +100,10 @@ class Updates:
     def shown(self):
         """Should windows offer the update now?"""
         return bool(self.version) and self._memory.get("later") != _today()
+
+    def welcomed(self):
+        self.fresh = False
+        self._on_change()
 
     def later(self):
         self._memory["later"] = _today()

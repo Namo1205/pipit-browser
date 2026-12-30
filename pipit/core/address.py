@@ -3,10 +3,18 @@
 import ipaddress
 import re
 from pathlib import Path
-from urllib.parse import quote, quote_plus, urlsplit
+from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 _HOST = re.compile(r"^(\[[0-9a-fA-F:.]+\]|[^\s/?#:@\[\]]+)(?::(\d{1,5}))?(?=[/?#]|$)")
 _LABEL = re.compile(r"^(?!-)[\w-]{1,63}(?<!-)$")
+# Parts that only tell a site where a visitor came from
+_TRACKING = re.compile(
+    r"^(utm_\w+|mtm_\w+|pk_(campaign|kwd|source|medium)|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|"
+    r"msclkid|yclid|twclid|ttclid|igshid|igsh|mc_[ce]id|mkt_tok|_hsenc|_hsmi|vero_(id|conv)|"
+    r"oly_(anon|enc)_id|li_fat_id|rb_clickid|s_cid|srsltid|wickedid|ref_src|ref_url|__s)$")
+_SHARED_BY = {"youtu.be": ("si",), "youtube.com": ("si", "pp", "feature"),
+              "open.spotify.com": ("si",), "x.com": ("s", "t"), "twitter.com": ("s", "t")}
+_FILES = re.compile(r"[^.]\.(pdf|txt|png|jpe?g|gif|webp|avif|svg|mp4|webm|mp3|ogg)$", re.IGNORECASE)
 
 
 def resolve(text, search_url):
@@ -14,7 +22,7 @@ def resolve(text, search_url):
     text = text.strip()
     if not text:
         return ""
-    if text == "about:blank":
+    if text == "about:blank" or re.match(r"^view-source:https?://\S+$", text):
         return text
     if re.match(r"^(https?|file)://\S", text, re.IGNORECASE):
         return text.replace(" ", "%20")
@@ -25,6 +33,12 @@ def resolve(text, search_url):
         if scheme:
             return scheme + text
     return search(text, search_url)
+
+
+def looks_like_address(text):
+    """Would this open as a page, and not as a search?"""
+    return bool(text) and not re.search(r"\s", text) and bool(
+        re.match(r"^(https?|file)://\S", text, re.IGNORECASE) or _guess_scheme(text))
 
 
 def _guess_scheme(text):
@@ -56,14 +70,38 @@ def _guess_scheme(text):
 def host_of(uri):
     """Lower-case host of a web URL, or an empty string."""
     try:
-        parts = urlsplit(uri or "")
+        parts = urlsplit((uri or "").removeprefix("blob:"))  # Made by a page of that site
         return (parts.hostname or "") if parts.scheme in ("http", "https") else ""
     except ValueError:
         return ""
 
 
+def name_of(uri):
+    """What to call a page without a title: its file, its site or the address itself."""
+    try:
+        file = unquote(urlsplit(uri).path.rpartition("/")[2])
+    except ValueError:
+        file = ""
+    return file if _FILES.search(file) else host_of(uri) or uri
+
+
 def search(text, search_url):
     return search_url.replace("{query}", quote_plus(" ".join(text.split())))
+
+
+def without_tracking(uri):
+    """The same address without the parts that say who shared it or where it was found."""
+    try:
+        parts = urlsplit(uri)
+    except ValueError:
+        return uri
+    if parts.scheme not in ("http", "https") or not parts.query:
+        return uri
+    here = _SHARED_BY.get((parts.hostname or "").removeprefix("www.").removeprefix("m."), ())
+    kept = [part for part in parts.query.split("&")
+            if not _TRACKING.match(part.partition("=")[0].lower())
+            and part.partition("=")[0] not in here]
+    return parts._replace(query="&".join(kept)).geturl()
 
 
 def translated(uri, language):
@@ -83,11 +121,15 @@ def needs_encryption(uri):
     """True for plain HTTP to the internet. Home-network devices are exempt."""
     if not is_insecure(uri):
         return False
-    host = host_of(uri)
+    return not is_at_home(host_of(uri))
+
+
+def is_at_home(host):
+    """Is this a device in the user's own network, such as a router?"""
     try:
-        return ipaddress.ip_address(host).is_global
+        return not ipaddress.ip_address(host).is_global
     except ValueError:
-        return "." in host and not host.endswith((".local", ".localhost"))
+        return "." not in host or host.endswith((".local", ".localhost", ".home.arpa", ".lan"))
 
 
 def encrypted(uri):

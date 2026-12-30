@@ -3,7 +3,7 @@
 from gi.repository import Gtk
 
 from ..core.profiles import COLOURS, NAME_LENGTH
-from .widgets import box, clear, close_on_escape, label, short_label
+from .widgets import box, clear, as_dialog, label, short_label
 
 ABOUT = ("A profile has its own bookmarks, history, logins, passwords and settings. "
          "Use one for each person, or one for work and one for home. It is not a lock: "
@@ -17,7 +17,7 @@ def avatar(name, colour, *classes):
 
 class ProfileButton(Gtk.MenuButton):
     def __init__(self, window, app):
-        super().__init__(has_frame=False, visible=not window.private)
+        super().__init__(has_frame=False, visible=not window.private and not window.web_app)
         self._window, self._app = window, app
         self._content = box(True, 4, width_request=250, margin_top=6, margin_bottom=6,
                             margin_start=6, margin_end=6)
@@ -32,7 +32,7 @@ class ProfileButton(Gtk.MenuButton):
     def _fill(self):
         clear(self._content)
         used = self._window.profile
-        edit = Gtk.Button(icon_name="document-edit-symbolic", has_frame=False,
+        edit = Gtk.Button(icon_name="pipit-edit-symbolic", has_frame=False,
                           tooltip_text="Change this profile", valign=Gtk.Align.CENTER)
         edit.connect("clicked", lambda _b: self._open_editor(used.id))
         self._content.append(box(spacing=12, margin_bottom=6, children=(
@@ -48,6 +48,7 @@ class ProfileButton(Gtk.MenuButton):
         self._add(label("Add a profile…"), self._open_editor)
         self._add(label("New window"), lambda: self._app.open_window(used))
         self._add(label("New private window"), self._window.open_private)
+        self._add(label("Window for a guest"), self._app.open_guest)
 
     def _add(self, child, action):
         button = Gtk.Button(child=child, has_frame=False)
@@ -97,7 +98,7 @@ class ProfileEditor(Gtk.Window):
             label(ABOUT, "muted", wrap=True, max_width_chars=44),
             label("Name", margin_top=8), self.name, label("Colour"), colours, self._error,
             buttons), margin_top=20, margin_bottom=20, margin_start=24, margin_end=24))
-        close_on_escape(self)
+        as_dialog(self)
 
     def _on_colour(self, button, colour):
         if button.get_active():

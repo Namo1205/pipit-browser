@@ -54,7 +54,7 @@ Conflicts: lite-browser
 Replaces: lite-browser
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0 (>= 4.14), gir1.2-webkit-6.0, gir1.2-secret-1, apparmor, bubblewrap
-Recommends: gnome-keyring, gstreamer1.0-plugins-good, gstreamer1.0-libav
+Recommends: gnome-keyring, gstreamer1.0-plugins-good, gstreamer1.0-libav, python3-speechd, speech-dispatcher, gnupg
 Provides: www-browser
 Section: web
 Priority: optional

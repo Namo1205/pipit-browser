@@ -13,6 +13,7 @@ from . import paths, storage
 COLOURS = 6  # Number of tints in style.css
 FIRST_KEYRING = "Pipit passwords"
 NAME_LENGTH = 30
+GUEST = "guest"  # Folder of a guest window, deleted when it closes
 PLACES = (paths.config_dir, paths.data_dir, paths.cache_dir)
 
 
@@ -92,8 +93,14 @@ class Profiles:
         for place in PLACES:  # The empty folders go at the next start.
             storage.delete_files(place(profile_id))
 
+    @staticmethod
+    def forget_guest():
+        for place in PLACES:
+            shutil.rmtree(place(GUEST), ignore_errors=True)
+
     def sweep(self):
         """At the start: delete what a removed profile still wrote while it closed."""
+        self.forget_guest()
         for profile_id in self._removed:
             for place in PLACES:
                 shutil.rmtree(place(profile_id), ignore_errors=True)
