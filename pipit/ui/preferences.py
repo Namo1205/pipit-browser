@@ -306,8 +306,9 @@ class Preferences(Gtk.Window):
                      "fetched from raw.githubusercontent.com. The sites you visit are told to "
                      "nobody.")
         self._switch("Stay signed in everywhere", "stay_signed_in",
-                     "As in other browsers. If off, Pipit asks when you sign in to a site, and "
-                     "all other logins end when it closes.")
+                     "As in other browsers. Whoever can use your computer account can use these "
+                     "logins too. If off, Pipit asks when you sign in to a site, and all other "
+                     "logins end when it closes.")
         self._switch("Offer to save passwords", "offer_passwords",
                      "Pipit asks each time. Saved ones are under Passwords in the menu.")
         self._switch("Offer addresses and cards", "offer_details",

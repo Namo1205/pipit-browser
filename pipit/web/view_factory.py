@@ -1,5 +1,6 @@
 """The only place web views are created."""
 
+from gi.module import get_introspection_module
 from gi.repository import WebKit
 
 from ..core import scripts
@@ -104,6 +105,19 @@ def dress(engine, content):
         else:
             content.add_script(WebKit.UserScript.new(
                 f"(() => {{{item['code']}\n}})();", top, when, sites, None))
+
+
+def has_spare_reference(view):
+    """Ask while WebKit says that a pop-up is ready, before anything else holds its view.
+
+    Python gave the view to WebKit with a reference that nobody ever lets go of, and that
+    kept every pop-up in memory. Besides it there are Python's own and that of the signal.
+    """
+    return view.ref_count == 3 and not view.get_parent()
+
+
+def drop_reference(view):
+    get_introspection_module("GObject").Object.unref(view)
 
 
 def create(engine, related=None):

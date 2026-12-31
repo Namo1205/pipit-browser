@@ -1,7 +1,10 @@
 """One profile in use: its data, its logins and its windows."""
 
+import gc
 import time
 from functools import cached_property
+
+from gi.repository import GLib
 
 from .core import address, paths, storage
 from .core.bookmarks import Bookmarks
@@ -14,6 +17,7 @@ from .tabs import session
 from .vault import Vault
 
 CLOSED_WINDOWS = 5
+TIDY_MS = 100
 TRACES = ("history", "downloads", "logins", "cache", "sites")  # What clear_data knows
 
 
@@ -130,7 +134,7 @@ class Profile:
 
     def keep_for_later(self, tab, done):
         """Add a page to the list, with a copy if it is open now."""
-        from gi.repository import Gio, GLib
+        from gi.repository import Gio
         item = self.reading_list.put(tab.uri, tab.title)
         if not tab.view or tab.loading:
             return
@@ -204,9 +208,17 @@ class Profile:
             self._engine.save_cookies_now()
             if not self.settings["stay_signed_in"]:
                 from .web.engine import delete_saved_logins
-                self._engine.end()
-                self._engine = None
-                delete_saved_logins(self._data, paths.cache_dir(self.id))
+                self.end()
+                delete_saved_logins(self._data, paths.cache_dir(self.id),
+                                    self.settings.signed_in_sites)
+                # Until the old session is gone, a new window would get a temporary one.
+                GLib.timeout_add(TIDY_MS, lambda: gc.collect() and False)
+
+    def end(self):
+        """For good: when Pipit quits or the profile is removed."""
+        if self._engine:
+            self._engine.end()
+            self._engine = None
 
     def keep_needed_icons(self):
         self.icons.keep_only({b["url"] for b in self.bookmarks.all()} | self.history.urls()

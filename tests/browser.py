@@ -196,6 +196,7 @@ class Browser(unittest.TestCase):
         cls.app.register(None)
         cls.app.hold()
         cls.me = cls.app.profile("")
+        cls.me.settings["stay_signed_in"] = False  # Each test starts without logins.
         cls.app.run_line = lambda *a: subprocess.Popen(
             [sys.executable, "run.py", *a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -209,7 +210,7 @@ class Browser(unittest.TestCase):
         for window in list(Gtk.Window.list_toplevels()):
             if window is not self.window and window.get_visible():
                 window.close()  # Dialogs left by an earlier test.
-        self.window._stay_bar._domain = ""
+        self.window._stay_bar._domain, self.window._stay_bar._earlier = "", []
         self.window._stay_bar.update()
         self.window.present()
         spin(0.3)

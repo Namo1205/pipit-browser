@@ -22,6 +22,22 @@ def is_sign_in_host(host):
     return first in _SIGN_IN_NAMES and "." in rest
 
 
+def asks_another_site(uri):
+    """Does a site send its visitors here to sign in, as with "Sign in with Google"?"""
+    try:
+        parts = urlsplit(uri)
+        host = parts.hostname or ""
+    except ValueError:
+        return False
+    path, query = parts.path.lower(), parts.query.lower()
+    if any(word in path for word in ("logout", "signout", "sign-out", "log-out", "sign_out")):
+        return False
+    if "prompt=none" in query:  # Only looks whether somebody is signed in already.
+        return False
+    return (is_sign_in_host(host) or "/oauth" in path
+            or any(name in f"&{query}" for name in ("&client_id=", "&samlrequest=")))
+
+
 class Key(NamedTuple):
     origin: str
     username: str

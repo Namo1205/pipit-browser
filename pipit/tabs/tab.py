@@ -9,7 +9,7 @@ from ..core import address, dangerous, limits, logins
 from ..ui.discard import discard
 from ..ui.error_page import ErrorPage
 from ..ui.start_page import StartPage
-from ..web import reader
+from ..web import hardening, reader
 
 EMPTY, LIVE, SUSPENDED = "empty", "live", "suspended"
 SOURCE = "view-source:"
@@ -45,6 +45,10 @@ class Tab(GObject.Object):
         self.detail_field = ""        # So is one for an "address" or a "card"
         self.language = ""       # That the page says it is in
         self._origins = ("", "")      # Sites of this page and the one before
+        self._sent_by = frozenset()   # Sites that sent the user elsewhere to sign in
+        self._opened_by = ""          # The site that opened this pop-up
+        self._kept_for_tab = ""       # By the page, while it sleeps: see web/tab_storage.py
+        self._giving_back = None      # The script that returns it
         self._upgraded = ""      # http:// address being tried as https://
         self.family = weakref.WeakSet([self])  # Tabs that may share a web process
         self.icon = None         # The site's icon
@@ -120,8 +124,10 @@ class Tab(GObject.Object):
         """Use a view that WebKit asked for, such as a pop-up."""
         self.family = opener.family
         self.family.add(self)
+        self._opened_by = opener.site
         self._attach(view)
         self._show(view)
+        self._follow_sign_in(view.get_uri() or "", False)
 
     def back(self):
         self.wake()
@@ -208,7 +214,7 @@ class Tab(GObject.Object):
         self.browser.going_to_sleep()
         self._history_flags = (self.view.can_go_back(), self.view.can_go_forward())
         self._session = self.view.get_session_state()
-        self._drop_view()
+        self._drop_view(keep=True)
         self.state = SUSPENDED
         self.emit("changed")
 
@@ -220,6 +226,10 @@ class Tab(GObject.Object):
         self._attach(self._new_view())
         self._show(self.view)
         self.apply_choices(self.uri)
+        if self._kept_for_tab:
+            from ..web import tab_storage
+            self._giving_back = tab_storage.give_back(self.view, self._kept_for_tab)
+            self._kept_for_tab = ""
         item = None
         if session:
             self.view.restore_session_state(session)
@@ -460,8 +470,10 @@ class Tab(GObject.Object):
         if self.view:
             self._show(self.view)
 
-    def _drop_view(self):
+    def _drop_view(self, keep=False):
+        """With `keep`, ask the page first what it stored for this tab."""
         view, self.view = self.view, None
+        self._kept_for_tab, self._giving_back = "", None
         if self.mini:
             self.mini.close()
         self.edited = self.password_notice = self.login_field = self.reading = False
@@ -469,12 +481,21 @@ class Tab(GObject.Object):
         if view:
             played = view.is_playing_audio()
             view.stop_loading()
-            # WebKit would keep the process for a later visit to the same site.
-            if not any(tab.view for tab in self.family):
-                view.terminate_web_process()
+            if keep:
+                from ..web import tab_storage
+                tab_storage.read(view, lambda text: self._end_process(view, text))
+            else:
+                self._end_process(view)
             if played:
                 self.browser.sound_changed()
         self._show(None)
+
+    def _end_process(self, view, kept=""):
+        if self.state == SUSPENDED and not self.view:
+            self._kept_for_tab = kept
+        # WebKit would keep the process for a later visit to the same site.
+        if not any(tab.view for tab in self.family if tab is not self):
+            view.terminate_web_process()
 
     def _show(self, widget):
         """Show one widget: the start page, the web view or an error."""
@@ -568,6 +589,7 @@ class Tab(GObject.Object):
                 self._crashed = False
                 self._show(view)
             self.apply_choices(view.get_uri() or self.uri)
+            self._follow_sign_in(view.get_uri() or "", event == WebKit.LoadEvent.COMMITTED)
             if event == WebKit.LoadEvent.COMMITTED:
                 self.reading, self._reading_next = self._reading_next, False
                 self.popups_blocked, self.question = 0, None
@@ -587,6 +609,10 @@ class Tab(GObject.Object):
                 self._upgraded = ""
                 self.browser.history.add(view.get_uri() or "", view.get_title())
         else:
+            if self._giving_back and not self._showing_error():
+                from ..web import tab_storage
+                tab_storage.stop(view, self._giving_back)
+                self._giving_back = None
             self._title_before = "", ""
             if not self._showing_error():
                 self._find_title(view)
@@ -595,6 +621,22 @@ class Tab(GObject.Object):
                 self._wants_source = False
                 self._show_source(view)
         self.emit("changed")
+
+    @property
+    def site(self):
+        """The site of the page shown, such as example.org for www.example.org."""
+        return hardening.base_domain(self._host) if self._host else ""
+
+    def _follow_sign_in(self, uri, arrived):
+        """Notice signing in to one site through another, such as Google. No password is
+        typed on the first one then. Without `arrived` the page is only on its way."""
+        host = address.host_of(uri)
+        site = hardening.base_domain(host) if host else ""
+        if logins.asks_another_site(uri):  # Perhaps one after the other
+            self._sent_by |= {self.site, self._opened_by} - {"", site}
+        elif arrived and site in self._sent_by:
+            self._sent_by = frozenset()
+            self.browser.signed_in(site)
 
     def _on_load_failed(self, view, _event, uri, error):
         from gi.repository import WebKit
@@ -763,6 +805,8 @@ class Tab(GObject.Object):
 
     def _on_close(self, view):
         if view is self.view:
+            if self._opened_by in self._sent_by:  # A pop-up to sign in that is done
+                self.browser.signed_in(self._opened_by)
             self.emit("close-requested")
 
     def _on_create(self, view, action):
@@ -777,8 +821,13 @@ class Tab(GObject.Object):
         return new_view
 
     def _on_ready(self, view):
-        if not view.get_parent():  # WebKit can send this more than once.
-            self.browser.adopt_view(view, self)
+        if view.get_parent():
+            return  # WebKit can send this more than once.
+        from ..web import view_factory
+        spare = view_factory.has_spare_reference(view)
+        self.browser.adopt_view(view, self)
+        if spare and view.get_parent():
+            view_factory.drop_reference(view)
 
     def _on_policy(self, view, decision, kind):
         from gi.repository import WebKit

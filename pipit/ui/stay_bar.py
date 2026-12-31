@@ -12,6 +12,7 @@ class StayBar(Gtk.Box):
         self.add_css_class("password-notice")
         self._window, self._other = window, other
         self._domain = ""
+        self._earlier = []  # Sites asked about before, without an answer yet
         self._text = label("", hexpand=True, wrap=True)
         self.append(self._text)
         for text, action in (("Sign out when I close", self._leave),
@@ -24,13 +25,21 @@ class StayBar(Gtk.Box):
         other.connect("notify::visible", lambda *_: self.update())
 
     def ask(self, domain):
-        if not self._window.private and self._window.settings.asks_to_stay(domain):
-            self._domain = domain
-            self._text.set_text(f"Stay signed in to {domain} after you close Pipit?")
+        settings = self._window.settings
+        domain = settings.main_site(domain)
+        if not self._window.private and settings.asks_to_stay(domain):
+            self._earlier = [d for d in (*self._earlier, self._domain) if d not in ("", domain)]
+            self._show(domain)
         self.update()
+
+    def _show(self, domain):
+        self._domain = domain
+        self._text.set_text(f"Stay signed in to {domain} after you close Pipit?")
 
     def update(self):
         """The question may have been answered elsewhere, such as in Settings."""
+        while self._earlier and not self._window.settings.asks_to_stay(self._domain):
+            self._show(self._earlier.pop())
         self.set_visible(self._window.settings.asks_to_stay(self._domain)
                          and not self._other.get_visible())
 

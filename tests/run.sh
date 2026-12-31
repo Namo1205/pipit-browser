@@ -37,4 +37,4 @@ if [ "$(command -v Xvfb xdotool | wc -l)" = 2 ]; then
 fi
 export GTK_A11Y=none
 dbus-run-session --config-file="$profile/bus.conf" -- \
-    timeout 600 python3 -m unittest -v tests.test_browser tests.test_features "$@"
+    timeout 600 python3 -m unittest -v tests.test_browser tests.test_features tests.test_logins "$@"

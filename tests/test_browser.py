@@ -1,5 +1,6 @@
 """Drives the real browser: pages, tabs, windows, passwords, downloads, updates."""
 
+import gc
 import os
 import signal
 import subprocess
@@ -539,6 +540,24 @@ class BrowserTest(Browser):
             window.close()
         self.wait(lambda: self.me.windows == [self.window], "windows to close")
 
+    def test_closed_pop_ups_are_freed(self):
+        self.addCleanup(self.me.settings.forget_site, "127.0.0.1")
+        self.me.settings.choose_for_site("127.0.0.1", popups=True)
+        opened, gone = [], []
+        for path in ("/popup", "/two"):  # One of them speaks to the page that opened it.
+            self.open("/one")
+            self.script(f"open('{path}');1")
+            self.wait(lambda: len(self.tabs.all()) == 2, "pop-up")
+            tab, = (tab for tab in self.tabs.all() if tab is not self.first)
+            self.wait(lambda: tab.title in ("Popup", "Two") and not tab.loading, "its page")
+            tab.view.weak_ref(lambda: gone.append(1))
+            opened.append(path)
+            self.tabs.close(tab)
+            del tab
+            spin(0.5)
+            gc.collect()
+            self.wait(lambda: len(gone) == len(opened), "the pop-up's memory", 3)
+
     def test_profiles_are_separate(self):
         self.me.history.clear()
         self.open("/login-cookie")
@@ -549,6 +568,8 @@ class BrowserTest(Browser):
         editor.accept()
         about = self.app.profiles.named("work")
         work = self.app.profile(about["id"])
+        self.assertTrue(work.settings["stay_signed_in"])  # The usual for everybody new
+        work.settings["stay_signed_in"] = False
         window, = work.windows
         self.addCleanup(lambda: self.me.windows[0].present())
         self.open("/one", tab=window.tabs.current)
@@ -577,9 +598,11 @@ class BrowserTest(Browser):
         work.save()
         self.assertTrue((folder / "bookmarks.json").exists())
         errors = []
+        work.settings["stay_signed_in"] = True  # Then it does not end with its last window.
         self.app.remove_profile(work.id, errors.append)
         self.wait(lambda: errors, "profile to go", 20)
         self.assertEqual(errors, [""])
+        self.assertIsNone(work._engine)  # Otherwise WebKit crashed when Pipit quit.
         spin(0.5)
         self.assertEqual(self.app.browser_windows(), [self.window])
         self.assertFalse((folder / "bookmarks.json").exists())

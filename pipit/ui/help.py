@@ -83,8 +83,8 @@ FEATURES = (  # Name, what it does, and its action or keys
         ("Addresses and cards", "For long forms. Never the three digits on the back.", ""),
         ("What a site may do", "Camera, place, sound and more, behind the shield. What no site "
          "may ask for is in Settings.", ""),
-        ("Stay signed in", "Pipit asks when you sign in to a site. Other logins end when it "
-         "closes.", ""),
+        ("Stay signed in", "As in other browsers. Or turn it off in Settings: then Pipit asks for "
+         "each site, and other logins end when it closes.", ""),
         ("Private window", "Forgets everything when closed.", "new-private"),
         ("Guest window", "For somebody else. Behind the round button at the top.", ""),
         ("Clear data", "The last hour, the last week or everything.", "clear-data"))),

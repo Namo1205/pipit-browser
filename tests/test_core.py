@@ -315,6 +315,7 @@ class SettingsTest(FileTest):
 
     def test_asking_to_stay_signed_in(self):
         settings = Settings(self.dir / "s.json")
+        settings["stay_signed_in"] = False
         settings.stay_signed_in_on("a.com", True)
         settings.sign_out_of("b.com")
         again = Settings(settings.path)
@@ -325,6 +326,40 @@ class SettingsTest(FileTest):
         again.forget_all_sites()
         again["stay_signed_in"] = False
         self.assertTrue(again.asks_to_stay("b.com"))
+
+    def test_staying_signed_in_is_the_default_but_nobody_is_changed(self):
+        new = Settings(self.dir / "new.json")
+        self.assertTrue(new["stay_signed_in"])
+        self.assertFalse(new.asks_about_logins)
+        new["home_button"] = True  # Writes the file
+        self.assertFalse(Settings(new.path).asks_about_logins)
+
+        old = self.dir / "old.json"
+        storage.save(old, {"stay_signed_in": False})  # As version 2.0.0 wrote it
+        settings = Settings(old)
+        self.assertFalse(settings["stay_signed_in"])
+        settings["home_button"] = True
+        settings = Settings(old)
+        self.assertTrue(settings.asks_about_logins)  # Until there is an answer
+        settings["stay_signed_in"] = False
+        settings = Settings(old)
+        self.assertFalse(settings.asks_about_logins)
+        self.assertFalse(settings["stay_signed_in"])
+
+    def test_sites_that_sign_in_for_others(self):
+        from pipit.core.logins import asks_another_site
+        for uri in ("https://accounts.google.com/v3/signin/identifier?x=1",
+                    "https://github.com/login/oauth/authorize?scope=user",
+                    "https://www.facebook.com/v18.0/dialog/oauth?display=popup",
+                    "https://x.com/i/authorize?response_type=code&client_id=abc",
+                    "https://school.example/idp?SAMLRequest=abc"):
+            self.assertTrue(asks_another_site(uri), uri)
+        for uri in ("https://example.org/", "https://example.org/my_client_id=3", "", "http://[",
+                    "https://accounts.google.com/Logout?continue=x",
+                    "https://login.live.com/authorize?client_id=a&prompt=none"):
+            self.assertFalse(asks_another_site(uri), uri)
+        self.assertEqual(Settings.main_site("youtube.com"), "google.com")
+        self.assertEqual(Settings.main_site("example.org"), "example.org")
 
     def test_sign_in_hosts(self):
         for host in ("accounts.google.com", "login.live.com", "login.microsoftonline.com"):

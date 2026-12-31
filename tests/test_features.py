@@ -774,6 +774,7 @@ class FeatureTest(Browser):
 
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_drawing_in_a_pdf(self):
+        self.addCleanup((self.downloads / "paper.pdf").unlink, missing_ok=True)
         tab = self.first
         tab.load(self.base + "/paper.pdf")
         self.wait(lambda: not tab.loading and tab.is_pdf, "viewer")

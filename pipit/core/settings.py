@@ -70,7 +70,7 @@ DEFAULTS = {
     "battery_saver": True,
     "low_memory_graphics": True,
     # Privacy and safety
-    "stay_signed_in": False,
+    "stay_signed_in": True,
     "offer_passwords": True,
     "offer_details": True,
     "block_ads": True,
@@ -151,6 +151,9 @@ class Settings:
         self._never_save = _texts(stored.get("never_save_passwords"))
         self._signed_in = _texts(stored.get("signed_in_sites"))
         self._sign_out = _texts(stored.get("sign_out_sites"))
+        # Until version 2.0.0 logins ended with Pipit, and nobody was asked about it.
+        self.asks_about_logins = (stored.get("stay_signed_in") is False
+                                  and stored.get("asked_about_logins") is not True)
         self._sites = {}
         for host, choices in (sites.items() if isinstance(sites, dict) else ()):
             if isinstance(choices, dict) and _site(choices):
@@ -162,7 +165,11 @@ class Settings:
     def __setitem__(self, key, value):
         if key not in DEFAULTS:
             raise KeyError(key)
-        if self._first and key in SHARED:
+        if key == "stay_signed_in" and self.asks_about_logins:
+            self.asks_about_logins = False
+            self._values[key] = value
+            self.save()
+        elif self._first and key in SHARED:
             self._first[key] = value
         elif self._values[key] != value:
             self._values[key] = value
@@ -229,13 +236,18 @@ class Settings:
 
     @property
     def signed_in_sites(self):
-        """Domains whose cookies are kept when Pipit closes."""
+        """Domains whose logins are kept when Pipit closes, whatever else is chosen."""
         return frozenset(self._signed_in)
 
     def stay_signed_in_on(self, domain, stay):
         for name in (domain, *SAME_LOGIN.get(domain, ())):
             (self._signed_in.add if stay else self._signed_in.discard)(name)
         self.save()
+
+    @staticmethod
+    def main_site(domain):
+        """The one that signs in to `domain` too, or `domain` itself."""
+        return next((main for main, others in SAME_LOGIN.items() if domain in others), domain)
 
     def asks_to_stay(self, domain):
         """Should Pipit ask whether to stay signed in here?"""
@@ -266,5 +278,6 @@ class Settings:
             **self._values, "sites": self._sites,
             "signed_in_sites": sorted(self._signed_in),
             "sign_out_sites": sorted(self._sign_out),
+            "asked_about_logins": not self.asks_about_logins,
             "password_sites": sorted(self._password_sites),
             "never_save_passwords": sorted(self._never_save)})

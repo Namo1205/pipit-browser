@@ -106,7 +106,7 @@ The same list is in the app, with a search: menu, then "What Pipit can do" (F1).
 | Passwords | Encrypted, and filled in only when you press the key. Also finds weak and leaked ones, and reads or writes the files of other browsers. | Ctrl+Shift+L |
 | Addresses and cards | For long forms. Never the three digits on the back. | |
 | What a site may do | Camera, place, sound and more, behind the shield. What no site may ask for is in Settings. | |
-| Stay signed in | Pipit asks when you sign in to a site. Other logins end when it closes. | |
+| Stay signed in | As in other browsers. Or turn it off in Settings: then Pipit asks for each site, and other logins end when it closes. | |
 | Private window | Forgets everything when closed. | Ctrl+Shift+N |
 | Guest window | For somebody else. Behind the round button at the top. | |
 | Clear data | The last hour, the last week or everything. | Ctrl+Shift+Delete |
@@ -144,7 +144,9 @@ Pipit has no account and does not sync between computers. A backup file moves ev
 | `~/.local/share/applications/` | An entry for each page you keep as an app |
 | `~/.cache/pipit/` | Files of the pages you opened, compiled ad filters (about 60 MB) |
 
-Logins end when Pipit closes, unless you choose to stay signed in. Pipit asks when you sign in to a site, and the shield beside the address changes it later; Pipit then keeps that site's cookies. While Pipit is open it stores files of the pages you visit on the disk, so that they open faster in another tab. It deletes them when it closes, unless you stay signed in everywhere. "Stay signed in everywhere" in Settings keeps the cookies and storage of all sites. Neither is encrypted, as in other browsers on Linux.
+You stay signed in to websites when Pipit closes, as in other browsers. Logins that a site itself ends with the browser do end, for example if you did not choose "Remember me", unless Pipit also opens your last tabs again. The cookies and storage of sites are readable by your computer account only, but they are not encrypted, as in other browsers on Linux.
+
+If you turn off "Stay signed in everywhere" in Settings, logins end when Pipit closes. It then asks when you sign in to a site whether to keep that one, and the shield beside the address changes it later. Everything else that pages stored on the disk is deleted when Pipit closes. This was the usual until version 2.0.0; whoever used Pipit then is asked once.
 
 Profiles keep data apart, but they are not a lock: anyone using your computer account can open every profile. Only what is in the keyring is protected, by a main password for each profile.
 
@@ -196,7 +198,7 @@ To back them up, use "Save everything" in Settings, or copy the keyring file lis
 
 ## Password safety
 
-- Logins are kept in memory and end when Pipit closes, except on sites you choose.
+- You stay signed in to websites when Pipit closes. Turn off "Stay signed in everywhere" in Settings to end logins with Pipit, except on sites you choose.
 - Unencrypted sites open over HTTPS, or show a warning first. Forms that would send data without encryption are stopped. Devices on your home network are exempt.
 - The first time you select a password field on a site, Pipit asks you to check the address. The site's real domain is in bold.
 - "Check them" in the passwords window finds weak and repeated passwords on your computer, and leaked ones if you ask for it.

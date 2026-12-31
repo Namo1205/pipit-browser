@@ -4,13 +4,13 @@ Imported only when the first page opens, so an idle browser does not pay
 for WebKit.
 """
 
+import gc
 import re
-import shutil
 
 from gi.repository import GLib, WebKit
 
-from ..core import paths, storage
-from . import graphics
+from ..core import paths
+from . import graphics, site_storage
 from .downloads import Downloads
 from .kept_cookies import KeptCookies
 
@@ -20,12 +20,10 @@ _in_use = set()  # Data folders of engines that still exist
 _started = False  # Whether WebKit's network process may be running
 
 
-def delete_saved_logins(data, cache):
-    """Page files go too: they contain cookies and addresses."""
-    for folder in (data / "webkit", cache / "webkit"):
-        storage.delete_files(folder)
-        if not _started:
-            shutil.rmtree(folder, ignore_errors=True)
+def delete_saved_logins(data, cache, sites):
+    """Except what `sites` stored. Page files go too: they contain cookies and addresses."""
+    site_storage.delete_others(data / "webkit", sites, _started)
+    site_storage.delete_others(cache / "webkit", (), _started)
     for file in data.glob("cookies.sqlite*"):
         file.unlink(missing_ok=True)
 
@@ -74,11 +72,13 @@ class Engine:
 
         # Files on disk let a page open faster in the next tab, even if they are
         # deleted on closing. Two engines must not write the same files.
+        if data in _in_use:
+            gc.collect()  # The window was closed only a moment ago.
         if private or data in _in_use:
             self.session = WebKit.NetworkSession.new_ephemeral()
         else:
             if not settings["stay_signed_in"]:
-                delete_saved_logins(data, cache)
+                delete_saved_logins(data, cache, settings.signed_in_sites)
             self.session = WebKit.NetworkSession.new(str(data / "webkit"), str(cache / "webkit"))
             _in_use.add(data)
             self.session.weak_ref(_in_use.discard, data)
@@ -86,8 +86,10 @@ class Engine:
         if not private:
             cookies, stored = self.session.get_cookie_manager(), settings["stay_signed_in"]
             if stored:
-                cookies.set_persistent_storage(str(data / "cookies.sqlite"),
-                                               WebKit.CookiePersistentStorage.SQLITE)
+                file = data / "cookies.sqlite"
+                file.touch()
+                file.chmod(0o600)  # WebKit would let other accounts read it.
+                cookies.set_persistent_storage(str(file), WebKit.CookiePersistentStorage.SQLITE)
             self._cookies = KeptCookies(cookies, settings, data / "kept-cookies.json", stored)
         self.session.set_itp_enabled(True)
         self.session.set_persistent_credential_storage_enabled(False)
@@ -113,7 +115,7 @@ class Engine:
             self.blocker.when_ready(run)
 
     def cookies_wanted_changed(self):
-        """The user changed on which sites to stay signed in."""
+        """The user changed on which sites to stay signed in, or deleted cookies."""
         if self._cookies:
             self._cookies.changed()
 
@@ -150,6 +152,7 @@ class Engine:
             except GLib.Error as error:
                 print(f"pipit: could not clear website data: {error.message}")
                 ok = False
+            self.cookies_wanted_changed()
             if ok and seconds and hosts and "logins" in (kinds or self._KINDS):
                 self._forget(hosts, self._KINDS["logins"], done)
             else:
@@ -189,6 +192,7 @@ class Engine:
                        for host in hosts)
 
         def removed(manager, result):
+            self.cookies_wanted_changed()
             try:
                 done(manager.remove_finish(result))
             except GLib.Error:

@@ -37,6 +37,18 @@ def _name(pid):
         return ""  # Ended meanwhile.
 
 
+def child_named(pid, name):
+    """The newest process of this name that `pid` started itself, or 0."""
+    found = 0
+    for children in Path(f"/proc/{pid}/task").glob("*/children"):
+        try:
+            found = max([found, *(int(child) for child in children.read_text().split()
+                                  if _name(child) == name)])
+        except OSError:
+            pass  # That thread has ended.
+    return found
+
+
 def web_processes(pid):
     """The page processes started by this one, oldest first."""
     return sorted((p for p in descendants(pid) if _name(p) == WEB_PROCESS), key=started)

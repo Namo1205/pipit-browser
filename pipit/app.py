@@ -174,6 +174,7 @@ class App(Gtk.Application):
                 if window.profile is profile:
                     window.force_close()
             self._used.pop(profile_id)
+            profile.end()
             self.profiles.remove(profile_id)
             done("")
 
@@ -224,8 +225,10 @@ class App(Gtk.Application):
     def window_message(self, window):
         """What the bar above the page should say about Pipit itself, or None."""
         profile = window.profile
-        if not profile.lost or window.private:
+        if window.private:
             return None
+        if not profile.lost:
+            return self._ask_about_logins(window) if profile.settings.asks_about_logins else None
         count = sum(len(about["tabs"]) for about in profile.lost)
 
         def answer(again):
@@ -241,6 +244,21 @@ class App(Gtk.Application):
         return (f"Pipit was not closed properly last time. {count} "
                 f"{'tab was' if count == 1 else 'tabs were'} open.",
                 (("Forget them", lambda: answer(False)), ("Open again", lambda: answer(True))))
+
+    @staticmethod
+    def _ask_about_logins(window):
+        """Once, for those who had Pipit when logins always ended with it."""
+        def answer(stay):
+            window.settings["stay_signed_in"] = stay
+            if window.used_engine:
+                window.engine.cookies_wanted_changed()
+            for other in window.profile.windows:
+                other.refresh()
+
+        return ("New: Pipit can keep you signed in to websites after you close it, as other "
+                "browsers do.",
+                (("Sign out when I close", lambda: answer(False)),
+                 ("Stay signed in", lambda: answer(True))))
 
     # Settings and updates
 
@@ -392,6 +410,7 @@ class App(Gtk.Application):
         for profile in self._used.values():
             profile.save_session(closing=True, keep=self.restart)
             profile.close()
+            profile.end()
         secret_clipboard.clear()
         Gtk.Application.do_shutdown(self)
 
