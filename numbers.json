@@ -5,5 +5,12 @@
 "new": 2,
 "month": 2,
 "day": 1
+},
+{
+"date": "2026-12-30",
+"installer": 14,
+"new": 2,
+"month": 4,
+"day": 1
 }
 ]
