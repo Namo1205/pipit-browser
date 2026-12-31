@@ -409,11 +409,11 @@ class FeatureTest(Browser):
         self.set("never_ask", ["location"])
         self.addCleanup(self.set, "never_ask", [])
         self.addCleanup(self.window._refused.clear)
-        self.addCleanup(self.me.settings.choose_for_site, "127.0.0.1", location=None)
+        self.addCleanup(self.me.settings.choose_for_site, self.base[7:], location=None)
         tab = self.open("/where", "Denied")
         self.assertEqual(self.message(), "")
         for allowed, state in ((None, "denied"), (True, "granted")):  # An exception
-            self.me.settings.choose_for_site("127.0.0.1", location=allowed)
+            self.me.settings.choose_for_site(self.base[7:], location=allowed)
             self.script("navigator.permissions.query({name: 'geolocation'})"
                         ".then(found => document.title = found.state); ''")
             self.wait(lambda: tab.title == state, state)
@@ -1109,8 +1109,8 @@ class FeatureTest(Browser):
         self.assertEqual(self.message(), "")
 
     def test_notifications(self):
-        self.me.settings.choose_for_site("127.0.0.1", notifications=True)
-        self.addCleanup(self.me.settings.choose_for_site, "127.0.0.1", notifications=None)
+        self.me.settings.choose_for_site(self.base[7:], notifications=True)
+        self.addCleanup(self.me.settings.choose_for_site, self.base[7:], notifications=None)
         tab = self.open("/note")
         self.script("ask(); ''")  # As after a click: WebKit refuses otherwise.
         self.wait(lambda: self.app._notes, "notification")

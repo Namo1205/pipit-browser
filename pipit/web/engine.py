@@ -9,7 +9,7 @@ import re
 
 from gi.repository import GLib, WebKit
 
-from ..core import paths
+from ..core import address, paths
 from . import graphics, site_storage
 from .downloads import Downloads
 from .kept_cookies import KeptCookies
@@ -102,9 +102,13 @@ class Engine:
     def _allow_notifications(self, context):
         """Tell pages at once on which sites the user always allows or never wants them."""
         chosen = {True: [], False: []}
-        for host, choices in self.settings.sites().items():
+        for place, choices in self.settings.sites().items():
             if "notifications" in choices:
-                chosen[choices["notifications"]].append(WebKit.SecurityOrigin.new("https", host, 0))
+                host = address.host_in(place)
+                port = int(place.rpartition(":")[2]) if place != host else 0
+                chosen[choices["notifications"]] += [
+                    WebKit.SecurityOrigin.new(scheme, host, port)
+                    for scheme in (("https", "http") if port else ("https",))]
         context.initialize_notification_permissions(chosen[True], chosen[False])
 
     def when_ready(self, run):

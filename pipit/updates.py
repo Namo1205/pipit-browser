@@ -21,6 +21,7 @@ ISSUES = "https://github.com/Namo1205/pipit-browser/issues"
 WEBSITE = "https://namo1205.github.io/pipit-browser/#install"
 INSTALLED = "/usr/lib/pipit-browser/"
 TOOL = Path(__file__).with_name("update_tool.py")
+INSTALLER = INSTALLED + "install-update"  # See packaging/install-update
 FIRST_SECONDS, REPEAT_SECONDS = 30, 3600
 READY, WORKING, DONE, FAILED = "ready", "working", "done", "failed"
 
@@ -149,12 +150,13 @@ class Updates:
 
     def install(self):
         """Download, compare with the checksum, then let Ubuntu ask for the password."""
+        checksum = self._memory["offer"]["sha256"]
         self._set(WORKING)
         target = str(paths.ensure(paths.cache_dir()) / "pipit-browser.deb")
 
         def installed(code, text):
             Path(target).unlink(missing_ok=True)
-            if code in (126, 127) and "apt" not in text:
+            if code in (126, 127) and "No such file" not in text:
                 self._set(READY)  # The user closed the password window.
             elif code:
                 print(f"pipit: the update was not installed: {text}")
@@ -166,12 +168,12 @@ class Updates:
             if code:
                 self._set(FAILED, f"The update could not be downloaded: {text[-120:]}")
                 return
-            _run(["pkexec", "apt-get", "install", "-y",
-                  "-o", "Dpkg::Options::=--force-confold", target], installed)
+            # Compared once more there, on a copy that no other program can change.
+            _run(["pkexec", INSTALLER, target, checksum], installed)
 
         _run([sys.executable, "-I", str(TOOL),
               f"{RELEASES}/download/v{self.version}/pipit-browser.deb", target,
-              self._memory["offer"]["sha256"]], fetched)
+              checksum], fetched)
 
     def _set(self, state, error=""):
         self.state, self.error = state, error

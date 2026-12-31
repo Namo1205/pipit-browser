@@ -17,6 +17,7 @@ class ErrorPage(Gtk.Box):
             button.connect("clicked", lambda _b, run=run: run())
             buttons.append(button)
         button.add_css_class("suggested-action")
+        self.button = button  # For the keyboard: always the safe one
         for widget in (
                 Gtk.Image(icon_name="pipit-warning-symbolic", pixel_size=40),
                 label(heading, "big-title", xalign=0.5, wrap=True),

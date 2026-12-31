@@ -1,0 +1,64 @@
+#!/usr/bin/python3 -I
+"""Install a downloaded update of Pipit. Runs as root, after Ubuntu asked for the password.
+
+Usage: install-update FILE SHA256. The file lies where the user's other programs can change
+it, so it is copied to where only root can, and only that copy is checked and installed.
+"""
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+MAX_BYTES = 50_000_000
+NAME = "pipit-browser"
+
+
+def read(path):
+    """The contents of an ordinary file, without following a link."""
+    handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(handle, "rb") as stream:
+        data = stream.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("the file is too large")
+    return data
+
+
+def field(package, name):
+    return subprocess.run(["/usr/bin/dpkg-deb", "-f", package, name], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def installed():
+    """The version installed now."""
+    return subprocess.run(["/usr/bin/dpkg-query", "-W", "-f", "${Version}", NAME], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def main(path, checksum):
+    if not re.fullmatch("[0-9a-f]{64}", checksum):
+        raise ValueError("the checksum is missing")
+    data = read(path)
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise ValueError("the file is not the one that was checked")
+    with tempfile.TemporaryDirectory(prefix="pipit-update", dir="/var/tmp") as folder:
+        package = os.path.join(folder, NAME + ".deb")
+        with open(package, "xb") as stream:
+            stream.write(data)
+        if field(package, "Package") != NAME:
+            raise ValueError("this is not a package of Pipit")
+        if subprocess.run(["/usr/bin/dpkg", "--compare-versions", field(package, "Version"),
+                           "gt", installed()], check=False).returncode:
+            raise ValueError("this version is not newer than the installed one")
+        return subprocess.run(["/usr/bin/apt-get", "install", "-y",
+                               "-o", "Dpkg::Options::=--force-confold", package],
+                              check=False).returncode
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(*sys.argv[1:]))
+    except Exception as problem:  # Shown by the browser.
+        sys.exit(f"{problem}")

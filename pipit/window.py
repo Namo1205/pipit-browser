@@ -257,34 +257,35 @@ class Window(Gtk.ApplicationWindow):
         self.report(error and f"{error}\n\nYou can also write emails with Gmail or another "
                     "site: see Settings, Pages.")
 
-    def ask_permission(self, tab, host, wanted, request):
-        """`wanted` lists keys of PERMISSIONS. Asks in a bar above the page."""
-        choices, never = self.settings.site(host), self.settings["never_ask"]
-        known = [choices.get(name, False if name in never or (host, name) in self._refused
+    def ask_permission(self, tab, place, wanted, request):
+        """`place` is the site as in address.place_of, `wanted` lists keys of PERMISSIONS.
+        Asks in a bar above the page."""
+        choices, never = self.settings.site(place), self.settings["never_ask"]
+        known = [choices.get(name, False if name in never or (place, name) in self._refused
                              else tab.allowed.get(name)) for name in wanted]
 
         def answer(allow, keep=False):
             if allow:
                 tab.allowed.update(dict.fromkeys(wanted, True))  # Until it leaves this site
             else:
-                self._refused.update((host, name) for name in wanted)
+                self._refused.update((place, name) for name in wanted)
             if keep:
-                self.settings.choose_for_site(host, **{name: allow for name in wanted})
+                self.settings.choose_for_site(place, **{name: allow for name in wanted})
             tab.question = None
             request.allow() if allow else request.deny()
             if tab.waiting:
                 tab.waiting.pop(0)()
             self.refresh()
 
-        if not host or False in known:
+        if not place or False in known:
             request.deny()
         elif None not in known:
             request.allow()
         elif tab.question:  # One after the other: never change a question while it is read.
-            tab.waiting.append(lambda: self.ask_permission(tab, host, wanted, request))
+            tab.waiting.append(lambda: self.ask_permission(tab, place, wanted, request))
         else:
             what = " and ".join(PERMISSIONS[name] for name in wanted)
-            tab.question = f"{host} wants to {what}.", (
+            tab.question = f"{place.removesuffix(':80')} wants to {what}.", (
                 ("Never on this site", lambda: answer(False, True)),
                 ("Not now", lambda: answer(False)),
                 ("Always on this site", lambda: answer(True, True)),
@@ -336,7 +337,7 @@ class Window(Gtk.ApplicationWindow):
             elif tab.question:
                 tab.waiting.append(ask)
             else:
-                tab.question = f"{address.host_of(tab.uri) or 'This page'} wants to save " \
+                tab.question = f"{tab.host or 'This page'} wants to save " \
                     "several files.", (("Stop", lambda: answer(False)),
                                        ("Allow", lambda: answer(True)))
                 self.refresh()

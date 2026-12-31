@@ -17,6 +17,8 @@ find pipit -type f \( -name '*.py' -o -path 'pipit/data/*' \) -print0 |
 install -D -m 644 packaging/io.github.Namo1205.Pipit.desktop -t "$root/usr/share/applications"
 install -D -m 644 packaging/io.github.Namo1205.Pipit.svg \
     -t "$root/usr/share/icons/hicolor/scalable/apps"
+install -m 755 packaging/install-update -t "$root/usr/lib/pipit-browser"
+install -D -m 644 packaging/io.github.Namo1205.Pipit.policy -t "$root/usr/share/polkit-1/actions"
 install -d "$root/usr/bin"
 cat > "$root/usr/bin/pipit-browser" <<'START'
 #!/usr/bin/python3

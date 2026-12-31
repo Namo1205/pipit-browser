@@ -206,7 +206,7 @@ class App(Gtk.Application):
         note = Gio.Notification.new(notification.get_title() or "Pipit")
         # The site is always named, so that a page cannot pose as something else.
         note.set_body("\n".join(filter(None, (
-            address.host_of(tab.uri), notification.get_body()))))
+            tab.host, notification.get_body()))))
         note.set_default_action_and_target("app.show-note", GLib.Variant("s", key))
         self.send_notification(key, note)
         notification.connect("closed", lambda _n: self._drop_note(key))

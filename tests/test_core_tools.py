@@ -1,12 +1,17 @@
 """Tests for the rules behind tabs, suggestions and other tools. No GTK needed."""
 
 import hashlib
+import importlib.machinery
+import importlib.util
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import parse_qs, quote, urlsplit
 
 from pipit.core import (address, backup, calc, dangerous, details, filenames, languages, limits,
@@ -463,6 +468,65 @@ class SmallRulesTest(_Folder):
         supply("USB", "USB", 1)
         self.assertFalse(policy.on_battery(self.folder / "power"))
         self.assertEqual([policy.idle_minutes(m, True) for m in (30, 3, 1)], [10, 2, 1])
+
+
+class InstallUpdateTest(unittest.TestCase):
+    """packaging/install-update, which runs as root."""
+
+    def setUp(self):
+        file = str(Path(__file__).parent.parent / "packaging" / "install-update")
+        loader = importlib.machinery.SourceFileLoader("install_update", file)
+        self.tool = importlib.util.module_from_spec(
+            importlib.util.spec_from_loader("install_update", loader))
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            loader.exec_module(self.tool)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+
+    def package(self, name="pipit-browser", version="99.2"):
+        root = self.dir / f"{name}{version}" / "DEBIAN"
+        root.mkdir(parents=True)
+        (root / "control").write_text(f"Package: {name}\nVersion: {version}\nArchitecture: all\n"
+                                      "Maintainer: x <x@example.org>\nDescription: x\n")
+        file = self.dir / f"{name}{version}.deb"
+        subprocess.run(["dpkg-deb", "--build", str(root.parent), str(file)], check=True,
+                       capture_output=True)
+        return file, hashlib.sha256(file.read_bytes()).hexdigest()
+
+    def run_tool(self, path, checksum, meanwhile=lambda: None):
+        """What apt would have installed, as (contents, rights of its folder)."""
+        given, real = [], subprocess.run
+
+        def run(command, **options):
+            if command[0] != "/usr/bin/apt-get":
+                return real(command, **options)
+            meanwhile()
+            given.append((Path(command[-1]).read_bytes(),
+                          os.stat(os.path.dirname(command[-1])).st_mode & 0o777))
+            return SimpleNamespace(returncode=0)
+
+        with mock.patch.object(self.tool.subprocess, "run", run), \
+                mock.patch.object(self.tool, "installed", lambda: "2.0.2"):
+            self.assertEqual(self.tool.main(str(path), checksum), 0)
+        return given[0]
+
+    def test_a_file_swapped_after_the_check_is_not_installed(self):
+        file, checksum = self.package()
+        good = file.read_bytes()
+        self.assertEqual(self.run_tool(file, checksum, lambda: file.write_bytes(b"harmful")),
+                         (good, 0o700))
+
+    def test_other_files_are_refused(self):
+        file, checksum = self.package()
+        link = self.dir / "link.deb"
+        link.symlink_to(file)
+        for path, given, error in (
+                (file, "0" * 64, ValueError), (file, "", ValueError), (link, checksum, OSError),
+                (*self.package("other"), ValueError), (*self.package(version="2.0.2"), ValueError),
+                (*self.package(version="1.9"), ValueError)):
+            with self.assertRaises(error, msg=path):
+                self.run_tool(path, given)
 
 
 if __name__ == "__main__":

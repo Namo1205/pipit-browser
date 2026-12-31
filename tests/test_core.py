@@ -227,6 +227,26 @@ class AddressTest(unittest.TestCase):
         self.assertEqual(address.encrypted("http://a.com:80/x?y=1#z"), "https://a.com/x?y=1#z")
 
 
+class PlaceTest(unittest.TestCase):
+    def test_places(self):
+        for uri, place, host in (
+                ("https://a.org/x", "a.org", "a.org"), ("https://a.org:443/", "a.org", "a.org"),
+                ("https://a.org:8443/", "a.org:8443", "a.org"), ("http://a.org/", "a.org:80", "a.org"),
+                ("https://[::1]/", "::1", "::1"), ("http://[::1]:81/", "[::1]:81", "::1"),
+                ("blob:https://a.org/1", "a.org", "a.org"), ("https://a.org:99999/", "", ""),
+                ("file:///a", "", ""), ("about:blank", "", ""), ("", "", "")):
+            self.assertEqual(address.place_of(uri), place, uri)
+            self.assertEqual(address.host_in(place), host, uri)
+
+    def test_same_site(self):
+        for one, other, same in (
+                ("https://a.org/1", "https://a.org/2#x", True), ("about:blank", "about:blank", True),
+                ("https://a.org/", "http://a.org/", False), ("https://a.org/", "", False),
+                ("https://a.org/", "https://a.org:1/", False), ("data:1", "data:2", False),
+                ("https://a.org/", "https://b.org/", False), ("https://[a", "https://b", False)):
+            self.assertIs(address.same_site(one, other), same, (one, other))
+
+
 class FileTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -282,6 +302,22 @@ class SettingsTest(FileTest):
                          ("dark", "Lake", ["a"], {}))
         old["languages"].append("de")
         self.assertEqual(Settings(path)["languages"], [])
+
+    def test_what_a_site_asks_for_is_allowed_for_one_port(self):
+        settings = Settings(self.dir / "p.json")
+        settings.choose_for_site("a.com", camera=True, location=False, sound=False)
+        self.assertEqual(settings.site("a.com"),
+                         {"camera": True, "location": False, "sound": False})
+        self.assertEqual(settings.site("a.com:8443"), {"location": False, "sound": False})
+        settings.choose_for_site("a.com:8443", camera=True, zoom=120)
+        again = Settings(self.dir / "p.json")
+        self.assertEqual(again.sites()["a.com:8443"], {"camera": True})
+        self.assertEqual(again.site("a.com")["zoom"], 120)
+        self.assertNotIn("camera", again.site("a.com:9"))
+        again.choose_for_site("a.com:8443", camera=None)
+        self.assertEqual(list(again.sites()), ["a.com"])
+        again.choose_for_site("", camera=True)
+        self.assertEqual(list(again.sites()), ["a.com"])
 
     def test_profiles_share_some_settings(self):
         first = Settings(self.dir / "first.json")

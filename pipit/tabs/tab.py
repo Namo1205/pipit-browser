@@ -69,14 +69,22 @@ class Tab(GObject.Object):
         self.question = None     # Something the page asks for: see Window.ask_permission
         self.dismissed = set()   # Messages about this page that were closed
         self.mini = None         # The small window with this tab's video: ui/mini_player.py
-        self._host = ""          # Of the page shown
+        self.host = ""           # Of the page that is here
+        self._place = ""         # The same with its port: see address.place_of
+        self._arrived = ""       # The address of the page that is here
+        self._kept = None        # The address to show until the next page is here
         self._wants_source = False
         self._filter = None      # Content filter the current view uses
         self._show(StartPage(browser, self.load))
 
     # Navigation
 
-    def load(self, uri):
+    def load(self, uri, keep=None):
+        """Open an address the user asked for, which is shown at once.
+
+        If a page asked for it, `keep` is the address to show until the new page is here.
+        Otherwise the old page could be seen under the name of another site.
+        """
         if not uri:
             return
         self._wants_source = uri.startswith(SOURCE)
@@ -87,13 +95,15 @@ class Tab(GObject.Object):
         if self._is_dangerous(uri):
             self._show_danger(uri)
             return
-        self.uri, self.by_click = uri, True
+        self._kept = keep
+        if keep is None:
+            self.uri, self.by_click = uri, True
         if self.state == SUSPENDED:
             self._session = None
         if not self.view:
             self._attach(self._new_view())
         self._crashed = False
-        self._show(self.view)
+        self._show_loading()
         self.apply_choices(uri)
         view = self.view
 
@@ -126,6 +136,7 @@ class Tab(GObject.Object):
         self.family.add(self)
         self._opened_by = opener.site
         self._attach(view)
+        self._kept = ""  # The page that opened it can write into it until its own page is here.
         self._show(view)
         self._follow_sign_in(view.get_uri() or "", False)
 
@@ -197,7 +208,7 @@ class Tab(GObject.Object):
         if (self.state != LIVE or self.edited or self.keep_awake or self.mini
                 or self._showing_error()):
             return False
-        choices = self.browser.settings.site(address.host_of(self.uri))
+        choices = self.browser.settings.site(address.place_of(self.uri))
         # A page that may always show notifications can only do so while it is awake.
         if choices.get("sleep", not choices.get("notifications")) is False:
             return False
@@ -279,11 +290,11 @@ class Tab(GObject.Object):
         self.browser.settings.choose_for_site(
             address.host_of(self.uri), zoom=None if usual else round(self.zoom * 100))
 
-    def _site_changed(self, host):
+    def _site_changed(self, place):
         """The page of another site is here: its own zoom and sound."""
-        self._host = host
+        self.host, self._place = address.host_in(place), place
         self.allowed, self.unasked = {}, 0
-        choices = self.browser.settings.site(host)
+        choices = self.browser.settings.site(place)
         self.zoom = choices["zoom"] / 100 if "zoom" in choices else self.browser.default_zoom
         self.view.set_zoom_level(self.zoom)
         self.set_muted(choices.get("sound") is False)
@@ -291,7 +302,7 @@ class Tab(GObject.Object):
     def site_choices_changed(self):
         """After a change in the panel beside the address."""
         if self.view:
-            self.set_muted(self.browser.settings.site(self._host).get("sound") is False)
+            self.set_muted(self.browser.settings.site(self.host).get("sound") is False)
 
     def set_muted(self, muted):
         self.muted = muted
@@ -334,7 +345,7 @@ class Tab(GObject.Object):
     def login_origin(self):
         """The site logins may be filled in on, or nothing."""
         usable = self.state == LIVE and not self._showing_error() and not self.reading
-        return logins.origin_of(self.view.get_uri() or "") if usable else ""
+        return logins.origin_of(self._arrived) if usable else ""
 
     def fill_login(self, key, password, done, fresh=False):
         """See web/login_forms.py. The user chose this login for this page."""
@@ -372,11 +383,11 @@ class Tab(GObject.Object):
 
     # Per-site choices
 
-    def choice(self, name):
-        """Is images, javascript or blocking on for the current page?"""
+    def choice(self, name, uri=None):
+        """Is images, javascript or blocking on for the current page, or the one at `uri`?"""
         if name in self.overrides:
             return self.overrides[name]
-        site = self.browser.settings.site(address.host_of(self.uri))
+        site = self.browser.settings.site(address.host_of(self.uri if uri is None else uri))
         default = self.browser.settings["block_ads"] if name == "blocking" else True
         return site.get(name, default)
 
@@ -406,14 +417,13 @@ class Tab(GObject.Object):
         """Set up the view for the page at `uri`, before that page arrives."""
         if not self.view:
             return
-        self.uri = uri
         settings = self.view.get_settings()
         for name, get, put in (
                 ("images", settings.get_auto_load_images, settings.set_auto_load_images),
                 ("javascript", settings.get_enable_javascript, settings.set_enable_javascript)):
-            if get() != self.choice(name):
-                put(self.choice(name))
-        wanted = self.browser.engine.blocker.filter if self.choice("blocking") else None
+            if get() != self.choice(name, uri):
+                put(self.choice(name, uri))
+        wanted = self.browser.engine.blocker.filter if self.choice("blocking", uri) else None
         if wanted is not self._filter:
             content = self.view.get_user_content_manager()
             content.remove_all_filters()
@@ -447,7 +457,7 @@ class Tab(GObject.Object):
         view.connect("context-menu", self._on_context_menu)
         view.connect("show-notification", self._on_notification)
         view.connect("enter-fullscreen",
-                     lambda *_: self.browser.set_page_fullscreen(True, self._host))
+                     lambda *_: self.browser.set_page_fullscreen(True, self.host))
         view.connect("leave-fullscreen", lambda *_: self.browser.set_page_fullscreen(False))
         for name in ("title", "uri", "estimated-load-progress", "is-loading",
                      "is-playing-audio", "favicon", "is-web-process-responsive"):
@@ -474,6 +484,7 @@ class Tab(GObject.Object):
         """With `keep`, ask the page first what it stored for this tab."""
         view, self.view = self.view, None
         self._kept_for_tab, self._giving_back = "", None
+        self._arrived, self._kept = "", None
         if self.mini:
             self.mini.close()
         self.edited = self.password_notice = self.login_field = self.reading = False
@@ -504,12 +515,34 @@ class Tab(GObject.Object):
         child = self.widget.get_first_child()
         if child is widget:
             return
+        root = self.widget.get_root()
+        focus = root.get_focus() if root else None
+        had_focus = focus is not None and focus.is_ancestor(self.widget)
         if child:
             self.widget.remove(child)
             if child.__gtype__.name != "WebKitWebView":
                 discard(child)
         if widget:
             self.widget.append(widget)
+            if had_focus:  # Without it the window would not notice any key.
+                getattr(widget, "button", widget).grab_focus()
+
+    def _show_loading(self):
+        """The page before stays until the next one is here. If an error is shown instead of
+        it, that stays: the page behind it must not come back under another address."""
+        if not self._showing_error():
+            self._show(self.view)
+
+    def _address(self):
+        """What to show as the address of the view.
+
+        WebKit names the page to come as soon as Pipit itself loads it. If a page wanted that,
+        its own address stays until then: see `load`.
+        """
+        uri = self.view.get_uri() or self.uri
+        if self._kept is None or uri == "about:blank" or address.same_site(uri, self._arrived):
+            return uri
+        return self._kept
 
     def _showing_error(self):
         return isinstance(self.widget.get_first_child(), ErrorPage)
@@ -556,18 +589,20 @@ class Tab(GObject.Object):
     def _on_notify(self, view, prop):
         if view is not self.view:
             return
+        if prop.name == "uri" and address.same_site(view.get_uri() or "", self._arrived):
+            self._arrived = view.get_uri()  # Changed by the page itself, or a part of it
         if prop.name == "favicon":
             self.icon = view.get_favicon()
             if self.icon and not self._showing_error():
-                self.browser.keep_icon(view.get_uri() or "", self.icon)
+                self.browser.keep_icon(self._arrived, self.icon)
         if prop.name == "is-web-process-responsive":
             self._on_stuck(view, not view.get_is_web_process_responsive())
         if prop.name == "is-playing-audio":
             self.browser.sound_changed()
         if prop.name == "title" and view.get_title():
-            self.browser.history.set_title(view.get_uri() or "", view.get_title())
+            self.browser.history.set_title(self._arrived, view.get_title())
         if not self._showing_error():
-            self.uri = view.get_uri() or self.uri
+            self.uri = self._address()
             self._find_title(view)
         self.emit("changed")
 
@@ -587,7 +622,12 @@ class Tab(GObject.Object):
         if event != WebKit.LoadEvent.FINISHED:
             if event == WebKit.LoadEvent.STARTED:
                 self._crashed = False
+                self._show_loading()
+            if event == WebKit.LoadEvent.COMMITTED:
+                self._arrived, self._kept = view.get_uri() or "", None
                 self._show(view)
+            if not self._showing_error():
+                self.uri = self._address()
             self.apply_choices(view.get_uri() or self.uri)
             self._follow_sign_in(view.get_uri() or "", event == WebKit.LoadEvent.COMMITTED)
             if event == WebKit.LoadEvent.COMMITTED:
@@ -596,9 +636,9 @@ class Tab(GObject.Object):
                 self.waiting.clear()
                 self.by_click = False
                 self.dismissed.clear()
-                host = address.host_of(view.get_uri() or "")
-                if host != self._host:
-                    self._site_changed(host)
+                place = address.place_of(self._arrived)
+                if place != self._place:
+                    self._site_changed(place)
                 left = address.host_of(self._origins[0])
                 if (self.edited and self.login_field and logins.is_sign_in_host(left)
                         and address.host_of(view.get_uri() or "") != left):
@@ -625,7 +665,7 @@ class Tab(GObject.Object):
     @property
     def site(self):
         """The site of the page shown, such as example.org for www.example.org."""
-        return hardening.base_domain(self._host) if self._host else ""
+        return hardening.base_domain(self.host) if self.host else ""
 
     def _follow_sign_in(self, uri, arrived):
         """Notice signing in to one site through another, such as Google. No password is
@@ -646,6 +686,9 @@ class Tab(GObject.Object):
         if (error.matches(WebKit.network_error_quark(), WebKit.NetworkError.CANCELLED)
                 or error.matches(WebKit.policy_error_quark(),
                                  WebKit.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)):
+            if self._arrived and not self._showing_error():
+                self.uri = self._address()  # The page before is still here.
+                self.emit("changed")
             return False
         from ..ui import offline_page
         host = address.host_of(uri)
@@ -711,7 +754,7 @@ class Tab(GObject.Object):
                              "Its process ended unexpectedly. Other tabs are not affected.",
                              self.uri)
 
-    def _on_permission(self, _view, request):
+    def _on_permission(self, view, request):
         """Camera, microphone, location and notifications ask; the rest is denied."""
         from gi.repository import WebKit
         wanted = []
@@ -723,8 +766,8 @@ class Tab(GObject.Object):
             wanted = ["location"]
         elif isinstance(request, WebKit.NotificationPermissionRequest):
             wanted = ["notifications"]
-        if wanted:
-            self.browser.ask_permission(self, address.host_of(self.uri), wanted, request)
+        if wanted and view is self.view:  # Not self.uri: another page may be on its way.
+            self.browser.ask_permission(self, self._place, wanted, request)
         else:
             request.deny()
         return True
@@ -734,7 +777,7 @@ class Tab(GObject.Object):
         from gi.repository import WebKit
         name = {"geolocation": "location"}.get(query.get_name(), query.get_name())
         settings = self.browser.settings
-        choice = settings.site(self._host).get(name, False if name in settings["never_ask"]
+        choice = settings.site(self._place).get(name, False if name in settings["never_ask"]
                                                else None)
         query.finish(WebKit.PermissionState.PROMPT if choice is None else
                      WebKit.PermissionState.GRANTED if choice else WebKit.PermissionState.DENIED)
@@ -812,7 +855,7 @@ class Tab(GObject.Object):
     def _on_create(self, view, action):
         """target="_blank" and window.open(). Only after a click, or on sites allowed to."""
         if not (action.is_user_gesture()
-                or self.browser.settings.site(self._host).get("popups")):
+                or self.browser.settings.site(self.host).get("popups")):
             self.popups_blocked += 1
             self.emit("changed")
             return None
@@ -843,8 +886,9 @@ class Tab(GObject.Object):
                 decision.ignore()
                 if view is self.view:
                     tried = address.host_of(self._upgraded) == address.host_of(uri)
-                    GLib.idle_add(lambda: (self._offer_insecure if tried else self.load)(uri)
-                                  and False)
+                    kept = self.uri if self._kept is None else self._kept
+                    GLib.idle_add(lambda: (self._offer_insecure(uri) if tried else
+                                           self.load(uri, kept)) and False)
                 return True
             if wants_download(decision) or not self._opens(decision):
                 decision.download()
@@ -880,7 +924,7 @@ class Tab(GObject.Object):
             if kind == WebKit.PolicyDecisionType.NEW_WINDOW_ACTION:
                 self.browser.open_tab(uri, after=self)
             elif view is self.view:
-                GLib.idle_add(lambda: self.load(uri) and False)
+                GLib.idle_add(lambda: self.load(uri, self._arrived) and False)
             return True
         ctrl = action.get_modifiers() & Gdk.ModifierType.CONTROL_MASK
         if link and (action.get_mouse_button() == 2 or ctrl):

@@ -25,9 +25,9 @@ CHOICES = (  # Key, title, and the texts for: the usual, yes, no
 )
 
 
-def choice_row(settings, host, key, title, texts, changed=lambda: None):
-    """One permission of a site, as a list to pick from."""
-    now = settings.site(host).get(key)
+def choice_row(settings, place, key, title, texts, changed=lambda: None):
+    """One permission of a site, as a list to pick from. `place`: see address.place_of."""
+    now = settings.site(place).get(key)
     if key in settings["never_ask"]:
         texts = "Do not ask", *texts[1:]
     pick = Gtk.DropDown.new_from_strings(texts)
@@ -35,7 +35,7 @@ def choice_row(settings, host, key, title, texts, changed=lambda: None):
     pick.set_valign(Gtk.Align.CENTER)
 
     def picked(*_):
-        settings.choose_for_site(host, **{key: (None, True, False)[pick.get_selected()]})
+        settings.choose_for_site(place, **{key: (None, True, False)[pick.get_selected()]})
         changed()
 
     pick.connect("notify::selected", picked)
@@ -92,7 +92,8 @@ class SitePanel(Gtk.MenuButton):
         if host:
             more = box(True, 8, margin_top=8)
             for key, title, texts in CHOICES:
-                more.append(choice_row(self._window.settings, host, key, title, texts,
+                more.append(choice_row(self._window.settings, address.place_of(tab.uri), key,
+                                       title, texts,
                                        lambda: tab.site_choices_changed()))
             more.append(text_button("Delete what this site stored here", self._forget,
                                     halign=Gtk.Align.START))

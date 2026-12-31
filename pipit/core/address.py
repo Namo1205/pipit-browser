@@ -76,6 +76,37 @@ def host_of(uri):
         return ""
 
 
+def place_of(uri):
+    """Whose permissions count for a page: its host, with the port unless it is the usual one
+    for encrypted pages. "example.org:8443" may belong to somebody else than "example.org"."""
+    host = host_of(uri)
+    if not host:
+        return ""
+    parts = urlsplit(uri.removeprefix("blob:"))
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return ""
+    if port == 443 and parts.scheme == "https":
+        return host
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def host_in(place):
+    """The host of what `place_of` returned."""
+    match = re.match(r"^(?:\[(.+)\]|([^:]+)):\d+$", place)
+    return (match.group(1) or match.group(2)) if match else place
+
+
+def same_site(one, other):
+    """Do two addresses share scheme, host and port? A page can only change the rest itself."""
+    try:
+        a, b = urlsplit(one), urlsplit(other)
+    except ValueError:
+        return False
+    return one == other or bool(a.netloc) and (a.scheme, a.netloc) == (b.scheme, b.netloc)
+
+
 def name_of(uri):
     """What to call a page without a title: its file, its site or the address itself."""
     try:

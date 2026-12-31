@@ -2,7 +2,7 @@
 
 from urllib.parse import quote
 
-from . import paths, storage
+from . import address, paths, storage
 
 SEARCH_ENGINES = {
     "DuckDuckGo": "https://duckduckgo.com/?q={query}",
@@ -106,8 +106,8 @@ LIMITS = {"suspend_minutes": (1, 240), "awake_tabs": (0, 50), "default_zoom": (5
 SAME_LOGIN = {"google.com": ("youtube.com",)}
 
 # What can be chosen for one site: yes or no, or not at all for the usual.
-SITE_KEYS = ("images", "javascript", "blocking", "sleep", "popups", "sound", "camera",
-             "microphone", "location", "notifications")
+ASKED = ("camera", "microphone", "location", "notifications")  # What pages ask for
+SITE_KEYS = ("images", "javascript", "blocking", "sleep", "popups", "sound", *ASKED)
 
 
 def _checked(key, value):
@@ -193,17 +193,28 @@ class Settings:
         return page.replace("%s", quote(link, safe="")) \
             if page.startswith("https://") and "%s" in page else ""
 
-    def site(self, host):
-        """Remembered choices for a host; an empty dict if there are none."""
-        return dict(self._sites.get(host, {}))
+    def site(self, place):
+        """Remembered choices for a site; an empty dict if there are none.
 
-    def choose_for_site(self, host, **choices):
-        """Remember some choices for a host. None goes back to the usual."""
-        if not host:
-            return
-        self._sites[host] = _site({**self.site(host), **choices})
-        if not self._sites[host]:
-            del self._sites[host]
+        `place` is a host, perhaps with a port: see address.place_of. What pages ask for,
+        such as the camera, is allowed for one port only. All else counts for the host.
+        """
+        host = address.host_in(place)
+        found = dict(self._sites.get(host, {}))
+        if host != place:
+            found = {k: v for k, v in found.items() if k not in ASKED or not v}
+            found.update(self._sites.get(place, {}))
+        return found
+
+    def choose_for_site(self, place, **choices):
+        """Remember some choices for a site. None goes back to the usual."""
+        for name, value in choices.items():
+            where = place if name in ASKED else address.host_in(place)
+            if not where:
+                continue
+            self._sites[where] = _site({**self._sites.get(where, {}), name: value})
+            if not self._sites[where]:
+                del self._sites[where]
         self.save()
 
     def sites(self):

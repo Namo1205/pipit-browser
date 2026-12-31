@@ -69,9 +69,10 @@ class BrowserTest(Browser):
         self.wait(lambda: not first._showing_error() and not first.loading)
 
     def test_permission_is_asked(self):
-        question = "127.0.0.1 wants to know your location."
+        place = self.base.split("//")[1]
+        question = f"{place} wants to know your location."
         self.addCleanup(self.window._refused.clear)
-        self.addCleanup(self.me.settings.choose_for_site, "127.0.0.1", location=None)
+        self.addCleanup(self.me.settings.choose_for_site, place, location=None)
         tab = self.open("/where", "Asking")
         self.wait(lambda: self.message() == question, "question")
         self.window.notice.press("Not now")
@@ -87,7 +88,7 @@ class BrowserTest(Browser):
         self.assertEqual(self.message(), question)
         self.window.notice.press("Never on this site")
         self.wait(lambda: tab.title == "Denied", "refusal")
-        self.assertIs(self.me.settings.site("127.0.0.1")["location"], False)
+        self.assertIs(self.me.settings.site(place)["location"], False)
 
     # New tabs
 
@@ -757,8 +758,8 @@ class BrowserTest(Browser):
         tools.mkdir()
         log = PROFILE / "installed"
         (tools / "pkexec").write_text(
-            f"#!/bin/sh\nfor last; do :; done\necho \"$1\" > {shlex.quote(str(log))}\n"
-            f"cat \"$last\" >> {shlex.quote(str(log))}\nexit $PKEXEC_CODE\n")
+            f"#!/bin/sh\necho \"$1 $3\" > {shlex.quote(str(log))}\n"
+            f"cat \"$2\" >> {shlex.quote(str(log))}\nexit $PKEXEC_CODE\n")
         (tools / "pkexec").chmod(0o755)
         pem = PROFILE / "good.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
@@ -808,7 +809,8 @@ class BrowserTest(Browser):
         os.environ["PKEXEC_CODE"] = "0"
         updater.install()
         self.wait(lambda: updater.state == updates.DONE, "installation")
-        self.assertEqual(log.read_bytes(), b"apt-get\n" + package)
+        self.assertEqual(log.read_bytes().decode(), f"{updates.INSTALLER} "
+                         f"{hashlib.sha256(package).hexdigest()}\n{package.decode()}")
         self.assertFalse((PROFILE / "cache" / "pipit" / "pipit-browser.deb").exists())
 
         log.unlink()
