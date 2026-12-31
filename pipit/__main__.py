@@ -64,9 +64,10 @@ def main():
     from .core import old_name
     old_name.move()
     from .core.settings import Settings
-    if Settings()["low_memory_graphics"]:
-        from .web import graphics
-        graphics.apply()
+    from .web import graphics
+    if "--reopen" in sys.argv:
+        graphics.forget_last_run()
+    graphics.apply(Settings()["graphics"])
     from .app import App
     app = App()
     code = app.run(sys.argv)

@@ -131,7 +131,10 @@ Pipit has no account and does not sync between computers. A backup file moves ev
 - Background tabs sleep after a while. They keep their place, their address and how far you had scrolled, and load again when you look at them. Tabs that play sound, download something or hold a form you have started stay awake.
 - WebKit starts page processes ahead of time and then forgets some of them. Pipit ends those.
 - Panels, settings and tools are built when you open them and dropped when you close them.
-- "Memory" in the side rail shows what each tab uses. In Settings you choose how much to save, or a goal in megabytes.
+- When your computer runs short of memory, or has moved more of it to the disk than is left, tabs sleep sooner: one after the other, the one you have not used for longest first.
+- The page in front sleeps too once nobody could see its window for half an hour, because it is minimised or behind others. It wakes as soon as you see it again.
+- The graphics chip draws pages, which keeps videos and scrolling smooth but takes 100 to 200 MB for every page that is awake. "Least memory" under Settings, Memory, Graphics saves that.
+- "Memory" in the side rail shows what each tab uses, with the memory of the graphics chip, which many system monitors leave out. In Settings you choose how much to save, or a goal in megabytes.
 
 ## Your data
 
@@ -172,7 +175,9 @@ There is no Pipit server. The daily check also shows how many people use Pipit: 
 
 EasyList and EasyPrivacy are built in and run inside WebKit. On first start, and after an update, they are compiled for about 10 seconds in a separate process; pages opened before that are not filtered. Lists change only when you press "Update now" in Settings or turn on weekly updates. Turn blocking off for one site with the shield beside the address.
 
-Ads served by the site itself, such as YouTube's video ads, may still appear. The lists are by [The EasyList authors](https://easylist.to/), licensed CC BY-SA 3.0.
+The ads in YouTube's and YouTube Music's videos come from the same place as the videos, so lists cannot stop them. A small script of Pipit's own removes them from what the player is told to play, as uBlock Origin and Brave do; what to remove comes from [uBlock Origin's filters](https://github.com/uBlockOrigin/uAssets) (GPL 3). YouTube changes often. If its ads come back, look for an update of Pipit. Sponsors that a video's makers mention themselves stay.
+
+The lists are by [The EasyList authors](https://easylist.to/), licensed CC BY-SA 3.0.
 
 ## Dangerous sites
 

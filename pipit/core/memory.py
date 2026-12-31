@@ -1,4 +1,4 @@
-"""Memory used by a process and everything it started: PSS plus swapped PSS."""
+"""Memory used by a process and everything it started: PSS, swapped PSS and graphics buffers."""
 
 import ctypes
 import gc
@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 
 WEB_PROCESS = "WebKitWebProces"  # The kernel cuts names off here.
+PROC = "/proc"
+GRAPHICS_DEVICES = "/dev/dri/"
+OWN_MEMORY = ("vram", "stolen", "local")  # Of the graphics chip: no other program could use it.
 
 
 def amount(megabytes):
@@ -62,6 +65,55 @@ def memory_mb(pid):
     return total / 1024
 
 
+def _graphics_file(text):
+    """(user of the chip, MB of RAM, MB shared with others) from a file in fdinfo, or None."""
+    values = dict(line.split(":", 1) for line in text.splitlines() if line.startswith("drm-"))
+    if "drm-client-id" not in values:
+        return None
+
+    def size(kind, without=()):
+        total = 0
+        for name, value in values.items():
+            if name.startswith(kind) and not name.removeprefix(kind).startswith(without):
+                number, *unit = value.split()
+                total += int(number) * {"KiB": 1 / 1024, "MiB": 1}.get(*unit or ("",), 1 / 1024**2)
+        return total
+
+    ram = (size("drm-resident-", OWN_MEMORY)
+           or size("drm-memory-", OWN_MEMORY))  # The name some drivers used until Linux 6.10
+    return (values.get("drm-pdev"), values["drm-client-id"]), ram, size("drm-shared-")
+
+
+def graphics_mb(processes):
+    """{process: MB of RAM in buffers of the graphics chip}, which no other figure contains.
+
+    On most laptops the chip has no memory of its own. The first process shows what the others
+    paint, in the same buffers: they are counted for those others only.
+    """
+    found, shared, seen = {}, {}, set()
+    for process in processes:
+        try:
+            files = os.listdir(f"{PROC}/{process}/fd")
+        except OSError:
+            continue  # Ended meanwhile.
+        for number in files:
+            try:
+                if not os.readlink(f"{PROC}/{process}/fd/{number}").startswith(GRAPHICS_DEVICES):
+                    continue
+                entry = _graphics_file(Path(f"{PROC}/{process}/fdinfo/{number}").read_text())
+            except (OSError, ValueError, IndexError):
+                continue
+            if entry and entry[0] not in seen:
+                seen.add(entry[0])
+                found[process] = found.get(process, 0) + entry[1]
+                shared[process] = shared.get(process, 0) + entry[2]
+    first = processes[0] if processes else None
+    if first in found:
+        others = sum(mb for process, mb in shared.items() if process != first)
+        found[first] = max(found[first] - others, 0)
+    return found
+
+
 def own_mb(pid):
     """What only this process uses. Much quicker to read."""
     total = 0
@@ -100,10 +152,12 @@ def started(pid):
 
 def report(pid):
     """Return (total, [(name, pid, MB)]) for a process tree."""
-    rows = []
-    for process in descendants(pid):
+    rows, processes = [], descendants(pid)
+    graphics = graphics_mb(processes)
+    for process in processes:
         try:
-            rows.append((_name(process), process, memory_mb(process)))
+            rows.append((_name(process), process,
+                         memory_mb(process) + graphics.get(process, 0)))
         except OSError:
             pass  # Ended meanwhile.
     return sum(row[2] for row in rows), rows

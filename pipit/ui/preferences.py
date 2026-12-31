@@ -266,7 +266,8 @@ class Preferences(Gtk.Window):
 
     def _memory(self):
         self._section("Memory", "Sleeping tabs give their memory back. They load again when "
-                      "you return to them.")
+                      "you return to them. If your computer runs short of memory, they "
+                      "sleep sooner.")
         presets, first = box(spacing=8, homogeneous=True), None
         for name, detail, values in PRESETS:
             pick = Gtk.ToggleButton(group=first, active=all(
@@ -287,8 +288,9 @@ class Preferences(Gtk.Window):
                      "longest goes to sleep. 0 means no goal.", 100)
         self._switch("Save more on battery", "battery_saver",
                      "Without the charger, tabs sleep in a third of the time.")
-        self._switch("Low memory graphics", "low_memory_graphics",
-                     "Turn off if video or scrolling is slow. From the next start.")
+        self._choice("Graphics", "graphics", "Smooth lets the graphics chip draw pages and videos. "
+                     "Least memory saves 100 to 200 MB for every open page, but large videos "
+                     "stutter. From the next start.", {"auto": "Automatic", "smooth": "Smooth", "least": "Least memory"})
 
     def _preset(self, values):
         for key, value in values.items():

@@ -92,7 +92,7 @@ class Window(Gtk.ApplicationWindow):
             content.append(part)
         self.set_child(content)
         self.apply_layout()
-        self._suspender = Suspender(self.tabs, self.settings, app.meter)
+        self._suspender = Suspender(self, app.meter)
         self._add_actions()
         self.show_update()
         self.connect("close-request", self._on_close_request)

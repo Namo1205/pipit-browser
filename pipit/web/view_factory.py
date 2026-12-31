@@ -4,7 +4,7 @@ from gi.module import get_introspection_module
 from gi.repository import WebKit
 
 from ..core import scripts
-from . import login_forms
+from . import graphics, login_forms, site_fixes
 
 EDIT_MESSAGE = "pipitEdited"
 PASSWORD_MESSAGE = "pipitPassword"
@@ -85,6 +85,8 @@ def dress(engine, content):
         login_forms.WATCH, top, start, _WORLD, None, None))
     content.add_script(WebKit.UserScript.new_for_world(
         _LANGUAGE_SCRIPT, top, WebKit.UserScriptInjectionTime.END, _WORLD, None, None))
+    for code, frames, sites in site_fixes.FIXES:
+        content.add_script(WebKit.UserScript.new(code, frames, start, sites, None))
     if engine.settings["focus_outline"]:
         content.add_style_sheet(WebKit.UserStyleSheet.new(
             _OUTLINE, every, WebKit.UserStyleLevel.USER, None, None))
@@ -135,7 +137,7 @@ def create(engine, related=None):
     )
     if wanted["font_family"]:
         settings.set_default_font_family(wanted["font_family"])
-    if wanted["low_memory_graphics"]:
+    if graphics.saves_memory:
         settings.set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
 
     content = WebKit.UserContentManager()

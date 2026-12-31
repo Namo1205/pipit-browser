@@ -2,6 +2,7 @@
 
 import base64
 import gc
+import json
 import math
 import os
 import shutil
@@ -16,6 +17,7 @@ import types
 import unittest
 import weakref
 from pathlib import Path
+from unittest import mock
 
 # First: it gets this process ready for the others.
 from .browser import (FILES, KEYS, PAGES, PROFILE, Browser, cookies, requests, spin,
@@ -1222,6 +1224,78 @@ class FeatureTest(Browser):
         self.me.scripts.put({**self.me.scripts.all()[0], "on": False}, 0)
         self.app.scripts_changed(self.me)
         self.open("/one")
+
+    def test_fixes_reach_only_their_sites(self):
+        from pipit.web import site_fixes
+        code, frames, sites = site_fixes.FIXES[0]
+        self.assertEqual(sites, ["https://x.com/*", "https://chat.x.com/*"])
+        asked = "String(navigator.storage && typeof navigator.storage.getDirectory)"
+        with mock.patch.object(site_fixes, "FIXES", [(code, frames, ["http://localhost/*"])]):
+            self.app.scripts_changed(self.me)
+            self.addCleanup(self.app.scripts_changed, self.me)
+            self.open("/one", "One")
+            self.assertEqual(self.script(asked), "undefined")
+            self.open(self.base.replace("127.0.0.1", "localhost") + "/two", "Two")
+            self.assertEqual(self.script(asked), "function")
+            self.script("navigator.storage.getDirectory().catch(e => document.title = e.name); 1")
+            self.wait(lambda: self.tabs.current.title == "SecurityError", "refusal")
+
+    def test_video_ads_are_removed(self):
+        from pipit.web import video_ads
+        PAGES["/video"] = """<title>Video</title><script>
+            const full = () => ({adPlacements: [1], adSlots: [2], playerAds: [3], video: 'v'});
+            const left = part => Object.keys(part).join();
+            var ytInitialPlayerResponse = full();
+            const found = {first: left(ytInitialPlayerResponse)};
+            const text = JSON.stringify({playerResponse: full(), entries: [
+                {command: {reelWatchEndpoint: {adClientParams: {isAd: true}}}}, {id: 7}]});
+            const several = JSON.parse(JSON.stringify([{playerResponse: full()}, null, 5]));
+            found.text = left(JSON.parse(text).playerResponse);
+            found.shorts = JSON.parse(text).entries.length;
+            found.several = left(several[0].playerResponse) + several.length;
+            found.plain = JSON.stringify([JSON.parse('null'), JSON.parse('"a"'), JSON.parse('3')]);
+            try { JSON.parse('{'); } catch (error) { found.error = error.name; }
+            const ask = new XMLHttpRequest();
+            ask.open('GET', URL.createObjectURL(new Blob([text])));
+            ask.responseType = 'json';
+            ask.onload = async () => {
+                found.asked = left(ask.response.playerResponse);
+                found.fetched = left((await new Response(text).json()).playerResponse);
+                document.title = 'Ready';
+            };
+            ask.send();
+            </script>"""
+        PAGES["/around"] = "<title>Around</title><iframe src='/video'></iframe>"
+        clean = {"first": "video", "text": "video", "shorts": 1, "several": "video3",
+                 "plain": '[null,"a",3]', "error": "SyntaxError", "asked": "video",
+                 "fetched": "video"}
+        ads = "adPlacements,adSlots,playerAds,video"
+        self.addCleanup(self.me.settings.choose_for_site, "127.0.0.1", blocking=None)
+        self.addCleanup(self.app.scripts_changed, self.me)
+        with mock.patch.multiple(video_ads, SITES=["http://127.0.0.1/*"], _script=None):
+            for tab in self.tabs.all():
+                tab.scripts_changed()
+            self.open("/video", "Ready")
+            self.assertEqual(json.loads(self.script("JSON.stringify(found)")), clean)
+            self.app.scripts_changed(self.me)  # It must neither get lost nor come twice.
+            self.open("/around", "Around")
+            inside = "document.querySelector('iframe').contentWindow.eval('JSON.stringify(found)')"
+            self.assertEqual(json.loads(self.script(inside))["first"], "video")
+            # Off for this site, with the shield
+            self.tabs.current.set_choice("blocking", False)
+            self.open("/video", "Ready")
+            found = json.loads(self.script("JSON.stringify(found)"))
+            self.assertEqual((found["first"], found["shorts"]), (ads, 2))
+            self.tabs.current.set_choice("blocking", True)
+            self.open("/video", "Ready")
+            self.assertEqual(json.loads(self.script("JSON.stringify(found)")), clean)
+
+    def test_video_ads_script_is_only_for_youtube(self):
+        from pipit.web import video_ads
+        for site in video_ads.SITES:
+            self.assertRegex(site, r"^https://[a-z]+\.youtube(kids|-nocookie)?\.com/\*$")
+        self.open("/one", "One")
+        self.assertEqual(self.script("'ytInitialPlayerResponse' in window"), "false")
 
     def test_addresses_and_cards_are_filled_in(self):
         from pipit.core import details

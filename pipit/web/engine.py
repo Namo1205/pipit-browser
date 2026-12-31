@@ -10,7 +10,7 @@ import re
 from gi.repository import GLib, WebKit
 
 from ..core import address, paths
-from . import graphics, site_storage
+from . import site_storage
 from .downloads import Downloads
 from .kept_cookies import KeptCookies
 
@@ -37,7 +37,6 @@ def _prepare():
     anything, sets the model for those after it.
     """
     if not _started:
-        graphics.skip_drivers()
         WebKit.WebContext().set_cache_model(CACHE_MODEL)
 
 

@@ -4,8 +4,10 @@ import gc
 import os
 import signal
 import subprocess
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # First: it gets this process ready for the others.
 from .browser import (KEYS, PROFILE, RELEASE, Browser, cookies, over_bad_connection, requests,
@@ -16,6 +18,7 @@ from gi.repository import Gio, GLib, Gtk
 
 from pipit import updates
 from pipit.core.logins import Key
+from pipit.tabs import suspender
 from pipit.tabs.tab import EMPTY, LIVE, SUSPENDED
 from pipit.ui.bookmark_editor import BookmarkEditor
 from pipit.ui.profiles import ProfileEditor
@@ -186,13 +189,49 @@ class BrowserTest(Browser):
     def test_suspension_exceptions(self):
         tab = self.open("/one")
         tab.last_viewed -= 6000
-        self.window._suspender.check(low_memory=True)
+        self.window._suspender.check(30)
         self.assertEqual(tab.state, LIVE)  # Current tab.
         self.window.open_tab()
         tab.last_viewed -= 6000
         tab.keep_awake = True
         self.window._suspender.check()
         self.assertEqual(tab.state, LIVE)
+
+    def test_the_page_of_a_window_nobody_sees_sleeps_after_a_while(self):
+        tab, sleeper = self.open("/one"), self.window._suspender
+        with mock.patch.multiple(self.window, is_active=lambda: False, is_suspended=lambda: True):
+            sleeper._look()
+        sleeper._hidden_since -= 6 * 60
+        sleeper.check()
+        self.assertEqual(tab.state, LIVE)
+        sleeper.check(180)  # Memory is short.
+        self.assertEqual(tab.state, SUSPENDED)
+        sleeper._on_picture(None, None)
+        self.wait(lambda: tab.state == LIVE and tab.title == "One" and not tab.loading)
+        sleeper._hidden_since = time.monotonic() - 31 * 60
+        tab.keep_awake = True
+        sleeper.check()
+        self.assertEqual(tab.state, LIVE)
+        tab.keep_awake = False
+        with mock.patch.object(suspender, "_locked", return_value=True):
+            sleeper.check()
+        self.assertEqual(tab.state, LIVE)  # It was in use until the screen was locked.
+        sleeper._hidden_since = time.monotonic() - 31 * 60
+        sleeper.check()
+        self.assertEqual(tab.state, SUSPENDED)
+
+    def test_tabs_sleep_sooner_when_memory_was_moved_to_the_disk(self):
+        tab, sleeper = self.open("/one"), self.window._suspender
+        self.window.open_tab()
+        tight = ("MemTotal: 100 kB\nMemAvailable: 20 kB\nSwapTotal: 90 kB\nSwapFree: 10 kB"
+                 "\nSwapCached: 0 kB")
+        with mock.patch.object(sleeper, "_read", lambda path: tight if "meminfo" in path else ""):
+            tab.last_viewed -= 100
+            sleeper._on_timer()
+            self.assertEqual(tab.state, LIVE)
+            tab.last_viewed -= 100
+            sleeper._on_timer()
+        self.assertEqual(tab.state, SUSPENDED)
 
     @unittest.skipUnless(KEYS, "needs xdotool")
     def test_typed_text_prevents_suspension(self):

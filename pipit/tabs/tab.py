@@ -75,6 +75,7 @@ class Tab(GObject.Object):
         self._kept = None        # The address to show until the next page is here
         self._wants_source = False
         self._filter = None      # Content filter the current view uses
+        self._stops_video_ads = False  # Whether the current view has that script
         self._show(StartPage(browser, self.load))
 
     # Navigation
@@ -423,9 +424,13 @@ class Tab(GObject.Object):
                 ("javascript", settings.get_enable_javascript, settings.set_enable_javascript)):
             if get() != self.choice(name, uri):
                 put(self.choice(name, uri))
-        wanted = self.browser.engine.blocker.filter if self.choice("blocking", uri) else None
+        blocking, content = self.choice("blocking", uri), self.view.get_user_content_manager()
+        if blocking != self._stops_video_ads:
+            from ..web import video_ads
+            video_ads.follow(content, blocking)
+            self._stops_video_ads = blocking
+        wanted = self.browser.engine.blocker.filter if blocking else None
         if wanted is not self._filter:
-            content = self.view.get_user_content_manager()
             content.remove_all_filters()
             if wanted:
                 content.add_filter(wanted)
@@ -437,11 +442,19 @@ class Tab(GObject.Object):
         from ..web import view_factory
         return view_factory.create(self.browser.engine, related)
 
+    def scripts_changed(self):
+        """An open page uses them from its next load."""
+        if self.view:
+            from ..web import view_factory
+            view_factory.dress(self.browser.engine, self.view.get_user_content_manager())
+            self._stops_video_ads = False
+            self.apply_choices(self.uri)
+
     def _attach(self, view):
         from ..web import hanging
         self.view = view
         self.state = LIVE
-        self._filter = None
+        self._filter, self._stops_video_ads = None, False
         view.set_zoom_level(self.zoom)
         view.set_is_muted(self.muted)
         view.connect("load-changed", self._on_load_changed)
@@ -580,7 +593,7 @@ class Tab(GObject.Object):
     @property
     def is_add_on(self):
         """The page is the text of a script or style for web pages."""
-        return (self.state == LIVE and not self._showing_error() and not self.loading
+        return (self.state == LIVE and not self._showing_error() and self._arrived == self.uri
                 and self.uri.partition("?")[0].endswith((".user.js", ".user.css"))
                 and not self.uri.startswith(SOURCE))
 

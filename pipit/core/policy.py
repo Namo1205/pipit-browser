@@ -3,9 +3,10 @@
 from pathlib import Path
 
 POWER = "/sys/class/power_supply"
+LOW_IDLE, TIGHT_IDLE = 30, 180  # Seconds a tab must be unused to go early
 
 
-def choose(tabs, now, idle_seconds, low_memory, keep=None, minimum_idle=30, settle=60):
+def choose(tabs, now, idle_seconds, low_memory, keep=None, minimum_idle=LOW_IDLE, settle=60):
     """Return the tabs to suspend.
 
     `tabs` is a list of (tab, last_viewed, eligible). Normally that is every
@@ -31,16 +32,35 @@ def choose(tabs, now, idle_seconds, low_memory, keep=None, minimum_idle=30, sett
     return chosen
 
 
-def memory_is_low(meminfo, fraction=0.08):
-    """True when MemAvailable is under `fraction` of MemTotal."""
+def _numbers(meminfo):
     values = {}
     for line in meminfo.splitlines():
         name, _, rest = line.partition(":")
-        if name in ("MemTotal", "MemAvailable"):
+        if rest.split():
             values[name] = int(rest.split()[0])
-    if len(values) < 2 or not values["MemTotal"]:
-        return False
-    return values["MemAvailable"] < values["MemTotal"] * fraction
+    return values
+
+
+def memory_is_low(meminfo, pressure="", fraction=0.08, waiting=5):
+    """True when hardly any memory is free, or programs keep waiting for it.
+
+    `pressure` is /proc/pressure/memory: the percentage of the last minute in which some
+    program had to wait.
+    """
+    for line in pressure.splitlines():
+        kind, *fields = line.split()
+        if kind == "some" and float(dict(f.split("=") for f in fields)["avg60"]) >= waiting:
+            return True
+    values = _numbers(meminfo)
+    return values.get("MemAvailable", 1) < values.get("MemTotal", 0) * fraction
+
+
+def memory_is_tight(meminfo, fraction=0.25):
+    """True when little is free only because more than that was moved out to the disk."""
+    values = _numbers(meminfo)
+    free = values.get("MemAvailable", 1)
+    moved = values.get("SwapTotal", 0) - values.get("SwapFree", 0) - values.get("SwapCached", 0)
+    return free < values.get("MemTotal", 0) * fraction and moved > free
 
 
 def on_battery(folder=POWER):

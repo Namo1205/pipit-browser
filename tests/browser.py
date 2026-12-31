@@ -31,7 +31,7 @@ for name, version in (("Gdk", "4.0"), ("Graphene", "1.0"), ("Gtk", "4.0"), ("Web
 
 from pipit.web import graphics  # noqa: E402
 
-graphics.apply()
+graphics.apply(os.environ.get("PIPIT_TEST_GRAPHICS", "least"))
 
 import measure_ram  # noqa: E402
 from gi.repository import Gdk, GLib, Graphene, Gtk  # noqa: E402

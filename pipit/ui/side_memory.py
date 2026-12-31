@@ -86,7 +86,7 @@ class Panel(SidePanel):
         """Look at every process. Skipped while the last look is not finished."""
         if self._busy or not self.window.used_engine:
             if not self.window.used_engine:
-                self._show(memory.memory_mb(os.getpid()), {}, {}, {})
+                self._show(memory.report(os.getpid())[0], {}, {}, {})
             return
         from ..web import processes
         self._busy = True

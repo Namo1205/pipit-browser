@@ -41,8 +41,9 @@ class Meter:
     @staticmethod
     def _own():
         """Without shared memory, which is quick to read."""
-        total = 0
-        for process in memory.descendants(os.getpid()):
+        processes = memory.descendants(os.getpid())
+        total = sum(memory.graphics_mb(processes).values())
+        for process in processes:
             try:
                 total += memory.own_mb(process)
             except OSError:

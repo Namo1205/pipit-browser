@@ -68,7 +68,7 @@ DEFAULTS = {
     "awake_tabs": 1,
     "memory_goal": 0,
     "battery_saver": True,
-    "low_memory_graphics": True,
+    "graphics": "auto",  # See web/graphics.py
     # Privacy and safety
     "stay_signed_in": True,
     "offer_passwords": True,
@@ -86,7 +86,7 @@ DEFAULTS = {
     "check_updates": True,
 }
 # These concern the whole program, so every profile uses those of the first one.
-SHARED = ("low_memory_graphics", "blocklist_url", "update_filters", "theme", "accent",
+SHARED = ("graphics", "blocklist_url", "update_filters", "theme", "accent",
           "check_updates", "memory_goal", "battery_saver", "warn_dangerous")
 CHOICES = {
     "theme": ("light", "dark", "system"),
@@ -94,6 +94,7 @@ CHOICES = {
     "search_engine": (*SEARCH_ENGINES, CUSTOM),
     "mail_site": ("", *MAIL_SITES, CUSTOM),
     "autoplay": ("allow", "silent", "never"),
+    "graphics": ("auto", "smooth", "least"),
     "reading_font": ("serif", "sans-serif"),
     "reading_ground": ("like Pipit", "light", "sepia", "dark"),
     "start_ground": ("Plain", "Dawn", "Meadow", "Sea", "Dusk", "Night"),
@@ -145,6 +146,8 @@ class Settings:
         stored = storage.load(self.path, {})
         if stored.get("dark_theme") is True:  # Until version 1.6.2
             stored.setdefault("theme", "dark")
+        if stored.get("low_memory_graphics") is False:  # Until version 2.0.2; it was on
+            stored.setdefault("graphics", "smooth")
         self._values = {key: _checked(key, stored.get(key)) for key in DEFAULTS}
         sites = stored.get("sites")
         self._password_sites = _texts(stored.get("password_sites"))

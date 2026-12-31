@@ -280,12 +280,10 @@ class App(Gtk.Application):
                         window.settings[key])
 
     def scripts_changed(self, profile=None):
-        """Pages that are open use them from their next load."""
-        from .web import view_factory
         for window in self.browser_windows():
             if profile in (None, window.profile) and window.used_engine:
-                for view in window.views():
-                    view_factory.dress(window.engine, view.get_user_content_manager())
+                for tab in window.tabs.all():
+                    tab.scripts_changed()
 
     def bookmarks_changed(self, profile):
         for window in self.browser_windows():

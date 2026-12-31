@@ -8,13 +8,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pipit.core import (address, blockrules, bookmark_file, filenames, filterlist, logins,
+from pipit.core import (address, blockrules, bookmark_file, filenames, filterlist, logins, memory,
                        old_name, other_browsers, paths, policy, storage)
 from pipit.core.bookmarks import Bookmarks, tree
 from pipit.core.history import History
 from pipit.core.icons import Icons
 from pipit.core.profiles import Profiles
 from pipit.core.settings import CUSTOM, Settings
+from pipit.web import graphics
 from tools import count_users
 
 SEARCH = "https://s.example/?q={query}"
@@ -273,6 +274,59 @@ class StorageTest(FileTest):
     def test_failed_save_reports_false(self):
         (self.dir / "file").write_text("")
         self.assertFalse(storage.save(self.dir / "file" / "a.json", []))
+
+
+class GraphicsTest(FileTest):
+    AMD, NVIDIA = {"a": "amdgpu"}, {"n": "nvidia"}
+
+    def applied(self, wanted, chips, main, session="wayland", **values):
+        values |= {"XDG_SESSION_TYPE": session}
+        with mock.patch.multiple(graphics, _chips=lambda: chips, _main_chip=lambda: main,
+                                 _added=[], _MESA=__file__, saves_memory=False), \
+                mock.patch.dict(os.environ, values, clear=True):
+            graphics.apply(wanted)
+            return graphics.saves_memory, dict(os.environ), graphics.added_variables()
+
+    def test_the_chip_paints_where_that_is_safe(self):
+        both = self.AMD | self.NVIDIA
+        for wanted, chips, main, session, saves in (
+                ("auto", self.AMD, "amdgpu", "x11", False),
+                ("auto", both, "amdgpu", "wayland", False),
+                ("auto", both, "amdgpu", "x11", True),
+                ("auto", both, "nvidia", "wayland", True),
+                ("auto", self.NVIDIA, "nvidia", "wayland", True),
+                ("auto", {}, None, "wayland", True),
+                ("smooth", self.NVIDIA, "nvidia", "wayland", False),
+                ("least", self.AMD, "amdgpu", "wayland", True)):
+            with self.subTest(wanted=wanted, chips=chips, main=main, session=session):
+                found, values, _ = self.applied(wanted, chips, main, session)
+                self.assertEqual(found, saves)
+                self.assertEqual("GSK_RENDERER" in values, saves)
+                # Without OpenGL, WebKit crashes on YouTube.
+                self.assertNotIn("gl", values["GDK_DISABLE"].split(","))
+                self.assertNotIn("WEBKIT_DISABLE_DMABUF_RENDERER", values)
+        self.assertNotIn(graphics._DRIVERS, self.applied("smooth", both, "nvidia")[1])
+
+    def test_values_of_the_user_win_and_are_passed_on(self):
+        _, values, added = self.applied("least", self.AMD, "amdgpu", GSK_RENDERER="ngl")
+        self.assertEqual(values["GSK_RENDERER"], "ngl")
+        self.assertNotIn("GSK_RENDERER", added)
+        self.assertIn("GDK_DISABLE", added)
+
+    def test_nothing_stays_from_an_older_version_after_its_restart(self):
+        old = graphics._UNTIL_2_0_2 | {"GSK_RENDERER": "cairo", graphics._DRIVERS: graphics._MESA}
+        with mock.patch.dict(os.environ, old | {"HOME": "/x", "GDK_SCALE": "2"}, clear=True):
+            graphics.forget_last_run()
+            self.assertEqual(dict(os.environ), {"HOME": "/x", "GDK_SCALE": "2"})
+        with mock.patch.dict(os.environ, {"GSK_RENDERER": "ngl"}, clear=True):
+            graphics.forget_last_run()
+            self.assertEqual(os.environ["GSK_RENDERER"], "ngl")
+
+    def test_old_setting(self):
+        for old, new in ((True, "auto"), (False, "smooth"), (None, "auto")):
+            path = self.dir / "old.json"
+            storage.save(path, {} if old is None else {"low_memory_graphics": old})
+            self.assertEqual(Settings(path)["graphics"], new)
 
 
 class SettingsTest(FileTest):
@@ -653,6 +707,58 @@ class PolicyTest(unittest.TestCase):
         self.assertTrue(policy.memory_is_low("MemTotal: 100 kB\nMemAvailable: 5 kB"))
         self.assertFalse(policy.memory_is_low("MemTotal: 100 kB\nMemAvailable: 50 kB"))
         self.assertFalse(policy.memory_is_low(""))
+        waiting = "some avg10=0.00 avg60={} avg300=0.00 total=1\nfull avg10=0 avg60=9 total=1"
+        plenty = "MemTotal: 100 kB\nMemAvailable: 50 kB"
+        self.assertTrue(policy.memory_is_low(plenty, waiting.format("7.50")))
+        self.assertFalse(policy.memory_is_low(plenty, waiting.format("0.20")))
+
+    def test_tight_memory(self):
+        def tight(free, moved, cached=0):
+            return policy.memory_is_tight(
+                f"MemTotal: 100 kB\nMemAvailable: {free} kB\nSwapCached: {cached} kB\n"
+                f"SwapTotal: 300 kB\nSwapFree: {300 - moved} kB\nHugePages:\n")
+
+        self.assertTrue(tight(20, 60))
+        self.assertFalse(tight(40, 60))  # Enough is free
+        self.assertFalse(tight(20, 10))  # Little was moved out
+        self.assertFalse(tight(20, 25, 10))
+        self.assertFalse(policy.memory_is_tight(""))
+        self.assertEqual(policy.choose(self.tabs, 100, None, True, None, policy.TIGHT_IDLE), [])
+        self.assertEqual(policy.choose(self.tabs, 200, None, True, None, policy.TIGHT_IDLE),
+                         ["old"])
+
+
+class GraphicsMemoryTest(unittest.TestCase):
+    AMD = """drm-driver:\tamdgpu\ndrm-client-id:\t{}\ndrm-pdev:\t0000:05:00.0
+drm-total-gtt:\t99999 KiB\ndrm-shared-gtt:\t0\ndrm-resident-gtt:\t{} KiB
+drm-shared-vram:\t{} KiB\ndrm-resident-vram:\t5120 KiB\ndrm-memory-gtt: \t{} KiB"""
+
+    def test_reads_what_the_drivers_report(self):
+        read = memory._graphics_file
+        client, ram, shared = read(self.AMD.format(7, 20480, 10240, 20480))
+        self.assertEqual((ram, shared), (20, 10))
+        self.assertNotEqual(client, read(self.AMD.format(8, 1, 1, 1))[0])
+        old = "drm-client-id:\t7\ndrm-memory-vram:\t9 KiB\ndrm-memory-gtt: \t2048 KiB"
+        self.assertEqual(read(old)[1:], (2, 0))
+        intel = ("drm-client-id: 7\ndrm-resident-system0: 3 MiB\ndrm-resident-local0: 9 MiB\n"
+                 "drm-resident-stolen-system0: 1048576\ndrm-shared-system0: 1048576")
+        self.assertEqual(read(intel)[1:], (3, 1))
+        self.assertIsNone(read("pos:\t0\nflags:\t02"))
+
+    def test_counts_every_buffer_once(self):
+        files = {1: [(1, 90, 0)], 2: [(2, 100, 30), (2, 100, 30)], 3: [(3, 50, 20), (2, 100, 30)]}
+        with tempfile.TemporaryDirectory() as folder:
+            for process, entries in files.items():
+                for kind in ("fd", "fdinfo"):
+                    os.makedirs(f"{folder}/{process}/{kind}")
+                os.symlink("/dev/null", f"{folder}/{process}/fd/0")
+                for number, (client, ram, shared) in enumerate(entries, 3):
+                    os.symlink("/dev/dri/renderD128", f"{folder}/{process}/fd/{number}")
+                    Path(f"{folder}/{process}/fdinfo/{number}").write_text(
+                        self.AMD.format(client, ram * 1024, shared * 1024, ram * 1024))
+            with mock.patch.object(memory, "PROC", folder):
+                self.assertEqual(memory.graphics_mb([1, 2, 3, 4]), {1: 40, 2: 100, 3: 50})
+                self.assertEqual(memory.graphics_mb([]), {})
 
 
 class LayeringTest(unittest.TestCase):
